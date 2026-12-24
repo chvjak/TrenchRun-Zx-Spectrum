@@ -10,11 +10,15 @@ def generate():
     const = [f'{n} EQU {getattr(gen, n)}' for n in ('VROW', 'VH')] + [f'{n} EQU {getattr(canyon, n)}' for n in ('COLS', 'VPX', 'VPY', 'VIEWS')] + [f'SPLIT EQU {tiles.SPLIT}']; t = b''
     for n, a in gen.tables(): const.append(f'{n} EQU TABLES+{len(t)}'); t += np.asarray(a).astype(np.uint8).tobytes()
     # canyon: 24 views a bank, light lists behind the last ones; tile n of a library at TILES + number*10, its lit twin at TWINS + the same
-    maps, day, col, lit, kind = tiles.encode(); banks = {b: b'' for b in (1, 3, 4, 6, 0)}; order = list(banks); vt = []; size = maps[0].size
+    enc = tiles.encode(); maps, day, col, lit, kind = enc[:5]; banks = {b: b'' for b in (1, 3, 4, 6, 0)}; order = list(banks); vt = []; size = maps[0].size
     for v, m in enumerate(maps): b = order[v // (16384 // size)]; vt.append(bytes((b,)) + (0xC000 + len(banks[b])).to_bytes(2, 'little')); banks[b] += m.tobytes()
     seg = tiles.masks(); uniq = dict.fromkeys(seg); a = 0xC000 + len(banks[0]) + 2 * len(seg); const += [f'MASKS EQU {0xC000 + len(banks[0])}', f'MASK_MAX EQU {max(map(len, seg))}']
     for q in uniq: uniq[q] = a; a += len(q)
     banks[0] += b''.join(uniq[q].to_bytes(2, 'little') for q in seg) + b''.join(uniq); print('view banks', {b: len(d) for b, d in banks.items()}); assert max(map(len, banks.values())) <= 16384
+    pat = tiles.patches(enc); a = 0xC000 + len(banks[0]) + 2 * len(pat); const.append(f'PATCHES EQU {0xC000 + len(banks[0])}'); at0 = b''
+    for q in pat: at0 += a.to_bytes(2, 'little'); a += len(q)
+    banks[0] += at0 + b''.join(pat); runs = max(int(((u == 2) & (np.pad(u, ((0, 0), (1, 0)))[:, :-1] != 2)).sum()) for u in enc[6]); print('with barriers', len(banks[0])); assert len(banks[0]) <= 16384
+    const += [f'RUN_MAX EQU {runs * 3 + 1}', f'BAR_NEAR EQU {canyon.NEAR}', f'BAR_VIEWS EQU {canyon.FAR - canyon.NEAR + 1}', 'BAR_HERE EQU VIEWS/2']
     for b, d in banks.items(): open(f'gen/view{b}.bin', 'wb').write(d)
     code = lambda T: b''.join(bytes(t) + b'\0\0' for t in T.reshape(-1, 8)); open('gen/tiles.bin', 'wb').write(code(day)[:-2]); twins = code(lit)
     for n, a in (('TATTR', col),): const.append(f'{n} EQU TABLES+{len(t)}'); t += a.astype(np.uint8).tobytes()
@@ -31,6 +35,10 @@ def generate():
     p += 'T_BURST:\n'
     for k in range(3): p += ref(lambda n, s: at[f'BURST{k}_{min(max(n - 1, 0), 2)}_0'], *range(6)) + '        ds 16\n'
     p += 'T_ORB:\n' + ref(lambda n, s: at[f'ORB{n}_{s}'], 0, 1, 2, 3) + 'T_SIGHT:\n' + ref(lambda n, s: at[f'SIGHT{s}'], 0) + f"SHIPCOL EQU {at['SHIPCOL']}\n"
+    p += 'BAR_BOX:                                ; what may not touch it (x0 x1 y0 y1, margins included), then its place on the radar\n'
+    for k, x0, x1, y0, y1 in canyon.BARS:
+        g = [round(v * 32) for v in (x0, x1, y0, y1)]; c0, c1 = (2, 6) if k == 'N' else (0 if x0 < -1 else 4, 8 if x1 > 1 else 4); l0 = max(0, 47 - g[3] // 2)
+        p += '        db ' + ','.join(str(v) for v in (max(-120, g[0] - 12), min(120, g[1] + 12), g[2] - 7, g[3] + 7, c0, c1 - c0, l0, 48 - g[2] // 2 - l0 if g[2] else 48 - l0)) + '\n'
     w = lambda n, d: open('gen/' + n, 'wb').write(d if isinstance(d, bytes) else d.encode())
     w('const.inc', '\n'.join(const) + '\n'); w('ptrs.inc', p); w('music.inc', gen.music()); w('tables.bin', t); w('font.bin', gen.font()); w('screen.bin', gen.screen())
     for r in room: w(r[0].lower() + '.bin', r[3])

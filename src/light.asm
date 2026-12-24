@@ -395,4 +395,5 @@ twins:     db 0
 light_n:   db 0
 light_tab: ds LIGHTS*4
 mask_buf EQU $5F00
-        ASSERT MASK_MAX <= 256
+bar_runs EQU mask_buf+MASK_MAX          ; row, column, cells of the yellow parts
+        ASSERT MASK_MAX+RUN_MAX <= 256

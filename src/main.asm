@@ -8,6 +8,7 @@ STEP_T EQU 3                            ; frames per picture
         INCLUDE "math.asm"
         INCLUDE "view.asm"
         INCLUDE "light.asm"
+        INCLUDE "barrier.asm"
         INCLUDE "sprite.asm"
         INCLUDE "game.asm"
         INCLUDE "hud.asm"
@@ -15,51 +16,6 @@ STEP_T EQU 3                            ; frames per picture
         INCLUDE "music.asm"
         INCLUDE "../gen/music.inc"
         INCLUDE "../gen/ptrs.inc"
-
-start:  di
-        ld sp,stack_top
-        ld hl,$BE00                     ; IM 2 table
-        ld de,$BE01
-        ld bc,256
-        ld (hl),$BD
-        ldir
-        ld a,$BE
-        ld i,a
-        im 2
-        ld a,$17                        ; bank 7 is the usual one: second screen + sprites
-        ld bc,$7FFD
-        out (c),a
-        xor a
-        out ($FE),a
-        in a,($1F)                      ; idle Kempston reads 0, an absent one does not
-        or a
-        ld a,0
-        jr nz,.nojoy
-        dec a
-.nojoy: ld (has_joy),a
-        ld hl,TILES                     ; addresses of all tiles, in the old system variables: per library low bytes, high bytes
-        ld de,TADR
-.adr:   ld a,l
-        ld (de),a
-        inc d
-        ld a,h
-        ld (de),a
-        dec d
-        ld bc,10
-        add hl,bc
-        inc e
-        jr nz,.adr
-        inc d
-        inc d
-        ld a,d
-        cp high TADR+4
-        jr nz,.adr
-        ld hl,$4000                     ; both screens start with the same frame
-        ld de,$C000
-        ld bc,6912
-        ldir
-        ei
-        jp title
 
 flip:                                   ; wait until the last picture was up for STEP_T frames, show the finished one, draw on the other
         ld hl,ticks
@@ -175,7 +131,52 @@ code_end:
 FONT:   INCBIN "../gen/font.bin"
         ALIGN 256
 TABLES: INCBIN "../gen/tables.bin"
-MAPBUF: ds 512
+MAPBUF:                                 ; cells of the picture being drawn; start-up code before the first one
+start:  di
+        ld sp,stack_top
+        ld hl,$BE00                     ; IM 2 table
+        ld de,$BE01
+        ld bc,256
+        ld (hl),$BD
+        ldir
+        ld a,$BE
+        ld i,a
+        im 2
+        ld a,$17                        ; bank 7 is the usual one: second screen + sprites
+        ld bc,$7FFD
+        out (c),a
+        xor a
+        out ($FE),a
+        in a,($1F)                      ; idle Kempston reads 0, an absent one does not
+        or a
+        ld a,0
+        jr nz,.nojoy
+        dec a
+.nojoy: ld (has_joy),a
+        ld hl,TILES                     ; addresses of all tiles, in the old system variables: per library low bytes, high bytes
+        ld de,TADR
+.adr:   ld a,l
+        ld (de),a
+        inc d
+        ld a,h
+        ld (de),a
+        dec d
+        ld bc,10
+        add hl,bc
+        inc e
+        jr nz,.adr
+        inc d
+        inc d
+        ld a,d
+        cp high TADR+4
+        jr nz,.adr
+        ld hl,$4000                     ; both screens start with the same frame
+        ld de,$C000
+        ld bc,6912
+        ldir
+        ei
+        jp title
+        ds 512-($-MAPBUF)
         DISPLAY "tables end ",/H,$
         ds 2                            ; every tile: 8 bytes, then 2 spare ones that guard the next
 TILES:  INCBIN "../gen/tiles.bin"
@@ -221,5 +222,8 @@ txt_won:    db "CANYON CLEARED",0
         PAGE 7
         ORG $DB00
         INCBIN "../gen/bin7.bin"
+        INCLUDE "radar7.asm"
+        DISPLAY "bank 7 end ",/H,$
+        ASSERT $ > $DB00
         PAGE 0
         SAVESNA "../build/glasscut.sna",start

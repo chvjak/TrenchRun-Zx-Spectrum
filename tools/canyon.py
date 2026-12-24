@@ -4,7 +4,7 @@ import hashlib, multiprocessing, os
 import numpy as np
 COLS, ROWS, VPX, VPY, F = 40, 17, 160, 60, 100.     # canvas in cells (the screen shows 32 x 13 of it), vanishing point, focal length
 CAM, LEN, VIEWS = 1.6875, 10., 16                   # camera height, section length, views per section
-PAIRS = ['WW', 'WN', 'WG', 'NN', 'NW', 'GG', 'GW']  # sections that may follow each other
+PAIRS = ['WW', 'WN', 'WG', 'NN', 'NW', 'GW']  # sections that may follow each other
 HALF = {'W': 1.95, 'N': 1.12, 'G': 1.95}
 
 
@@ -73,6 +73,23 @@ def section(kind, z0):
     return o
 
 
+# barriers stand in the middle of a W or N section: kind, x0, x1, y0, y1 (units; 32 game units = 1)
+BARS = [('W', -2.3, 2.3, 0, 1.12), ('W', -2.3, 2.3, 1.85, 2.75), ('W', -2.3, -.22, 0, 2.6), ('W', .22, 2.3, 0, 2.6), ('N', -1.5, 1.5, 0, 1.05), ('N', -1.5, 1.5, 1.9, 2.7)]
+NEAR, FAR = 3, 24                                   # seen from this many views away
+
+
+def barrier(b, z):
+    """bulkhead: a dark plate in a pale chamfered frame, slanted ribs, lamps. All its solids have albedo > 1.2 or < .3, see render"""
+    _, x0, x1, y0, y1 = BARS[b]; w, h = x1 - x0, y1 - y0; o = [box(x0, x1, y0, y1, z - .05, z + .25, .28)]; e = .13
+    o += [prism(0, [(a - e, z), (a, z - .2), (a + e, z - .2), (a + e, z + .3), (a - e, z + .3)], x0, x1, 1.35) for a in (y0 + e, y1 - e)]
+    for x in (x0, x1): o.append(box(x - .13, x + .13, y0, y1, z - .22, z + .3, 1.3))
+    n = max(2, round(w / .5))
+    for k in range(n):
+        x = x0 + (k + .2) * w / n; o.append(prism(2, [(x, y0 + e), (x + .2, y0 + e), (x + .2 + .18, y1 - e), (x + .18, y1 - e)], z - .14, z, 1.45))
+    if y0: o += [box(x - .06, x + .06, y1, 3.4, z, z + .12, 1.25) for x in (x0 + w * .3, x0 + w * .7)]       # hangers
+    return o
+
+
 def scene(cur, nxt): return section(cur, 0) + section(nxt, LEN) + section(nxt, 2 * LEN) + [box(-9, 9, -.5, 0, -5, 60, .45)]
 
 
@@ -89,8 +106,9 @@ def trace(O, D, S, far=1e9):
 
 
 def render(a):
-    """-> canvas in daylight and under laser light, luminance 0..1"""
-    pair, v = a; ss = 2; z = v * LEN / VIEWS; S = [s for s in scene(*pair) if s[0][:, 2].size and -s[0][s[0][:, 2] == -1, 3].max(initial=-99) < z + 20 and s[0][s[0][:, 2] == 1, 3].min(initial=99) > z]
+    """-> canvas in daylight and under laser light, luminance 0..1; share of barrier"""
+    pair, v, *bar = a; ss = 2; z = v * LEN / VIEWS; S = scene(*pair) + (barrier(*bar) if bar else [])
+    S = [s for s in S if s[0][:, 2].size and -s[0][s[0][:, 2] == -1, 3].max(initial=-99) < z + 20 and s[0][s[0][:, 2] == 1, 3].min(initial=99) > z]
     y, x = np.mgrid[0:ROWS * 8 * ss, 0:COLS * 8 * ss]; D = np.stack([((x + .5) / ss - VPX) / F, (VPY - (y + .5) / ss) / F, np.ones(x.shape)], -1).reshape(-1, 3).astype(np.float32)
     O = np.broadcast_to(np.array([0, CAM, z], np.float32), D.shape); t, who, N = trace(O, D, S); hit = who >= 0; p = O + D * np.where(hit, t, 0)[:, None]
     alb = np.array([s[1] for s in S] + [0], np.float32)[who]; glow = np.array([s[2] for s in S] + [0], np.float32)[who]; L = np.array([.45, .8, -.42], np.float32); L /= np.linalg.norm(L)
@@ -98,15 +116,23 @@ def render(a):
     bounce = .13 + .1 * N[:, 1] + .13 * np.clip(-N[:, 2], 0, 1) + .07 * np.clip(-N[:, 0], 0, 1); depth = np.where(hit, t, 99); fog = np.exp(-(depth / 11.) ** 2)
     day = np.where(hit, (alb * (bounce * (.6 + .3 * np.clip(p[:, 1], 0, 2)) + 1.05 * sun) + glow) * fog, 0)
     l = np.stack([0 * p[:, 0], np.full(len(p), 1.4), p[:, 2] - .7], 1) - p; d = np.linalg.norm(l, axis=1); lit = np.where(hit, alb * (.16 + 1.15 * np.clip((N * l).sum(1) / np.maximum(d, .1), 0, 1) * np.clip(1.9 / np.maximum(d, .1), 0, 1.25)) + glow * .4 + .25 * day, 0) * .68
-    f = lambda c: c.reshape(ROWS * 8, ss, COLS * 8, ss).mean((1, 3)); return np.stack([f(np.clip(day, 0, 1)), f(np.clip(lit, 0, 1))]).astype(np.float32)
+    f = lambda c: c.reshape(ROWS * 8, ss, COLS * 8, ss).mean((1, 3)); return np.stack([f(np.clip(day, 0, 1)), f(np.clip(lit, 0, 1)), f(((alb > 1.2) | (alb < .3)) & hit)]).astype(np.float32)
+
+
+def seen(b, k):
+    """barrier b, k views away: the job that renders it"""
+    p = BARS[b][0] * 2; return (p, 24 - k, b, LEN * 1.5) if k > 8 else (p, 8 - k, b, LEN * .5)
+
+
+JOBS = [(p, v) for p in PAIRS for v in range(VIEWS)] + [seen(b, k) for b in range(len(BARS)) for k in range(NEAR, FAR + 1)]
 
 
 def views():
-    """(pairs*views, 2, lines, pixels), cached until this file changes"""
+    """(pairs*views, then barriers*distances; 3, lines, pixels), cached until this file changes"""
     f = f'build/cache/canyon-{hashlib.md5(open(__file__, "rb").read()).hexdigest()[:12]}.npy'
     if os.path.exists(f): return np.load(f)
     os.makedirs('build/cache', exist_ok=True)
-    with multiprocessing.Pool(max(1, min(8, (os.cpu_count() or 2) - 1))) as pool: r = np.array(pool.map(render, [(p, v) for p in PAIRS for v in range(VIEWS)], 1))
+    with multiprocessing.Pool(max(1, min(8, (os.cpu_count() or 2) - 1))) as pool: r = np.array(pool.map(render, JOBS, 1))
     for g in os.listdir('build/cache'):
         if g.startswith('canyon-'): os.remove('build/cache/' + g)
     np.save(f, r); return r

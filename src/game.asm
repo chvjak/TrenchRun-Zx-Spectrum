@@ -5,8 +5,7 @@ NSHOT EQU 4
 NBOLT EQU 3
 T_LEFT EQU 1                            ; pods 1..3
 T_FLOOR EQU 3
-T_BEAM EQU 4
-T_BOOM EQU 5
+T_BOOM EQU 4
 SHIP_Z EQU 14
 CAM_Y EQU 54                            ; the camera never moves: the window into the picture does
 ZSPEED EQU 4                            ; a picture; VIEWS of them make a section
@@ -15,7 +14,7 @@ S_NARROW EQU 1
 S_GALLERY EQU 2
 HULL EQU 8
 SECTORS EQU 4
-SECTOR_LEN EQU 40                       ; objects per sector
+SECTOR_LEN EQU 22                       ; sections per sector
 FIRE_GAP EQU 5
 
 ; ---------------------------------------------------------------- flow
@@ -85,8 +84,10 @@ new_game:
 
 step:   call update
         call window
+        call barrier_cells
         call paint
         call attrs
+        call barrier_colour
         call lights
         call draw_all
         call radar
@@ -99,12 +100,14 @@ update: xor a
         inc hl
         ld (pos),hl
         call advance
+        call find_barrier
         call steer
         call camera
         call shoot
         call bolts
         call objects
         call shots
+        call pass_barrier
         jp spawn
 
 ; signed speed (HL) eases towards A
@@ -274,6 +277,7 @@ new_canyon:
         ld (vpair),a
         ret
 WAY_N EQU 5
+bar_last: db 0
 advance:
         ld hl,phase
         inc (hl)
@@ -287,6 +291,8 @@ advance:
         ldir
         dec de                          ; DE = the last but one: what may follow it?
         ld a,(de)
+        ld (.last),a
+        and 3
         ld b,a
         call random
         and 7
@@ -306,13 +312,49 @@ advance:
         ld c,S_NARROW
         jr .may
 .gallery:
-        ld c,S_GALLERY
+        ld c,S_WIDE
 .may:   cp 3                            ; else back to wide
         jr c,.set
         ld c,S_WIDE
-.set:   ld a,c
+.last EQU $+1
+.set:   ld a,0                          ; a barrier only where the section before is of the same kind and has none
+        cp c
+        jr nz,.none
+        cp S_GALLERY
+        jr z,.none
+        ld a,(sector)
+        add a,4
+        ld b,a
+        call random
+        and 15
+        cp b
+        jr nc,.none
+        call random                     ; never the same kind twice running
+        and 1
+        ld hl,bar_last
+        inc a
+        add a,(hl)
+        ld (hl),a
+        and 3
+        bit 0,c
+        jr z,.wide
+        and 1                           ; narrow: 5, 6; wide: 1..4
+        add a,4
+.wide:  inc a
+        add a,a
+        add a,a
+        or c
+        ld c,a
+.none:  ld a,c
         ld (way+WAY_N-1),a
-        ld hl,(way)                     ; number of the pair of sections to show
+        call next_sector
+        ld hl,(way)
+        ld a,l
+        and 3
+        ld l,a
+        ld a,h
+        and 3
+        ld h,a                     ; number of the pair of sections to show
         ld a,l
         add a,a
         add a,l
@@ -324,7 +366,7 @@ advance:
         ld a,(hl)
         ld (vpair),a
         ret
-.pairs: db 0,1,2, 4,3,0, 6,0,5          ; WW WN WG, NW NN -, GW - GG
+.pairs: db 0,1,2, 4,3,0, 5              ; WW WN WG, NW NN -, GW
 
 section_at:                             ; A = z (up to 191) -> A = kind of section there. Keeps the rest
         push hl
@@ -350,6 +392,7 @@ section_at:                             ; A = z (up to 191) -> A = kind of secti
         ld hl,way
         add hl,de
         ld a,(hl)
+        and 3
         pop de
         pop hl
         ret
@@ -411,7 +454,22 @@ bolts:  ld ix,bolt_tab
         jr c,.hit
 .off:   ld (ix+0),0
         jr .n
-.hit:   call bolt_hits
+.hit:   ld a,(bar_b)                    ; a barrier stops it
+        or a
+        jr z,.free
+        ld a,(bar_k)
+        add a,a
+        add a,a
+        ld c,a
+        ld a,(ix+3)
+        sub c
+        cp BOLT_V+ZSPEED
+        jr nc,.free
+        ld d,(ix+1)
+        ld e,(ix+2)
+        call in_barrier
+        jr c,.off
+.free:  call bolt_hits
         jr c,.off
 .lit:   ld a,(ix+3)
         cp 82
@@ -474,7 +532,7 @@ absa:    or a
         neg
         ret
 
-; ---------------------------------------------------------------- pods, girders, blasts: + kind of section it stands in
+; ---------------------------------------------------------------- pods, blasts: + kind of section it stands in
 SPAWN_Z EQU 124
 objects:
         ld ix,obj_tab
@@ -492,31 +550,11 @@ objects:
         ld (ix+3),a
         cp SHIP_Z-2
         jr nc,.live
-        ld a,c
-        cp T_BEAM
-        jr nz,.gone
-        ld a,(shipy+1)                  ; girder reaches the ship
-        sub (ix+2)
-        call absa
-        cp 15
-        jr nc,.passed
-        ld a,2
-        call damage
-        jr .gone
-.passed:
-        ld hl,(score)
-        ld de,5
-        add hl,de
-        ld (score),hl
-        ld a,2
-        ld (dirty),a
 .gone:  ld (ix+0),0
         jr .n
 .live:  ld a,c
         cp T_BOOM
         jr z,.boom
-        cp T_BEAM
-        jr z,.n
         dec (ix+4)
         jr nz,.n
         ld a,(reload)
@@ -543,20 +581,19 @@ objects:
         jp nz,.l
         ret
 
-spawn:  ld a,ZSPEED
-        ld b,a
-        ld hl,gap
+spawn:  ld hl,gap                       ; a pod every 210 z steps or so, a little more often in later sectors
         ld a,(hl)
-        sub b
+        sub ZSPEED
         ld (hl),a
         ret nc
-        ld a,(sector)                   ; next one after 34..49 z steps, closer in later sectors
+        ld a,(sector)
+        add a,a
         add a,a
         add a,a
         ld b,a
         call random
-        and 15
-        add a,38
+        and 63
+        add a,190
         sub b
         ld (gap),a
         ld a,(over)
@@ -571,40 +608,27 @@ spawn:  ld a,ZSPEED
         ld a,SPAWN_Z
         call section_at
         ld (ix+5),a
-        ld a,(demo)
-        or a
-        jr nz,.kind
-        ld hl,passed
-        inc (hl)
-        ld a,(hl)
-        cp SECTOR_LEN
-        jp nc,next_sector
-.kind:  call random
-        and 15
-        ld (ix+4),a
-        inc (ix+4)
         call random
-        and 7
-        cp 5
-        ret nc                          ; 3 in 8: nothing, 2: girder, 3: pod
-        cp 3
-        jr nc,.beam
+        and 15
         inc a
+        ld (ix+4),a
+.kind:  call random
+        and 3
+        jr z,.kind
         ld (ix+0),a
         cp T_FLOOR
         jr z,.floor
+        ld b,a
         ld a,(ix+5)
         cp S_NARROW
-        ld c,54
+        ld a,54
         jr nz,.x
-        ld c,30
-.x:     ld a,(ix+0)
-        cp T_LEFT
-        ld a,c
+        ld a,30
+.x:     dec b
         jr nz,.xs
         neg
 .xs:    ld (ix+1),a
-.h:     call random
+        call random
         and 31
         add a,30
         ld (ix+2),a
@@ -615,23 +639,18 @@ spawn:  ld a,ZSPEED
         ld (ix+1),a
         ld (ix+2),13
         ret
-.beam:  ld (ix+0),T_BEAM
-        ld (ix+1),0
-        call random
-        and 3
-        ld hl,.heights
-        ld e,a
-        ld d,0
-        add hl,de
-        ld a,(hl)
-        ld (ix+2),a
-        ret
-.heights: db 20,40,58,78
 
-next_sector:
-        ld (ix+0),0
-        xor a
-        ld (hl),a
+next_sector:                            ; another section done
+        ld a,(demo)
+        ld hl,over
+        or (hl)
+        ret nz
+        ld hl,passed
+        inc (hl)
+        ld a,(hl)
+        cp SECTOR_LEN
+        ret c
+        ld (hl),0
         ld hl,sector
         ld a,(hl)
         cp SECTORS
@@ -946,20 +965,25 @@ draw_obj:                               ; IX. Hidden while a narrow section lies
         cp S_NARROW
         ret z
         jr .hid
-.seen:  ld a,(ix+0)
+.seen:  ld a,(bar_b)                    ; nor behind a barrier that stands on the floor
+        or a
+        jr z,.clear
+        ld a,(bar_k)
+        add a,a
+        add a,a
+        cp (ix+3)
+        jr nc,.clear
+        ld d,(ix+1)
+        ld e,(ix+2)
+        call in_barrier
+        ld a,e
+        jr nc,.clear
+        cp 52
+        ret c
+.clear: ld a,(ix+0)
         ld d,(ix+1)
         ld c,(ix+2)
         ld e,(ix+3)
-        cp T_BEAM
-        jr nz,.nb
-        ld a,(ix+5)
-        cp S_NARROW
-        ld a,62
-        jr nz,.bw
-        ld a,36
-.bw:    ld (beam_w),a
-        jp draw_beam
-.nb:
         push af
         push de
         call place

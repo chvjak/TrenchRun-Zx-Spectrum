@@ -1,12 +1,24 @@
-; Radar: a cross-section of the canyon as seen from behind the ship, 64 x 48 px, 2 units a pixel. Rock, girders (yellow), pods (red),
-; ship (white). What is near is drawn larger. Redrawn on two pictures (one per screen), then left alone for two.
+; Radar: a cross-section of the canyon as seen from behind the ship, 64 x 48 px, 2 units a pixel. Rock, barrier (yellow), pods (red),
+; ship (white). A beam sweeps down and up; behind it its light fades, and marks are bright only while it is near.
 RAD_ROW EQU 17
 RAD_COL EQU 12
-RAD_NEAR EQU 70                         ; z
 
-radar:  ld a,(frames)
-        and 2
-        ret nz
+radar:  ld hl,sweep                     ; 0..47 down, 48..95 up
+        ld a,(hl)
+        add a,2
+        cp 96
+        jr c,.s
+        xor a
+.s:     ld (hl),a
+        ld c,0                          ; C = 0 moving down, 255 up
+        cp 48
+        jr c,.down
+        neg
+        add a,95
+        dec c
+.down:  ld (beam),a
+        ld a,c
+        ld (.dir),a
         ld a,SHIP_Z                     ; rock: two bytes on the left, mirrored on the right
         call section_at
         cp S_NARROW
@@ -17,74 +29,117 @@ radar:  ld a,(frames)
         ld bc,$3FFF
 .wide:  ld (.l),de
         ld (.r),bc
-        xor a
-.line:  push af
+        ld c,0
+.line:  ld a,(beam)                     ; how far behind the beam is this line?
+        sub c
+.dir EQU $+1
+        xor 0
+        cp 12
+        ld b,0
+        jr nc,.dark
+        ld l,a
+        ld h,0
+        ld de,.fade
+        add hl,de
+        ld b,(hl)
+.dark:  ld a,c
+        and 7
+.next EQU $+1
+        ld hl,0                         ; same cell row: one pixel line down
+        jr nz,.same
+        ld a,c
         call rad_line
+.same:  ld a,h
+        inc a
+        ld (.next+1),a
+        ld a,l
+        ld (.next),a
 .l EQU $+1
         ld de,0
-        ld (hl),d
-        inc l
-        ld (hl),e
-        inc l
-        xor a
+        ld a,d
+        or b
         ld (hl),a
         inc l
+        ld a,e
+        or b
         ld (hl),a
         inc l
-        ld (hl),a
+        DUP 4
+        ld (hl),b
         inc l
-        ld (hl),a
-        inc l
+        EDUP
 .r EQU $+1
         ld de,0
-        ld (hl),d
+        ld a,d
+        or b
+        ld (hl),a
         inc l
-        ld (hl),e
-        pop af
-        inc a
+        ld a,e
+        or b
+        ld (hl),a
+        inc c
+        ld a,c
         cp 48
         jr c,.line
-        ld a,RAD_ROW-VROW
-        call attr_addr
-        ld b,6
-.at:    ld a,RAD_COL
-        add a,l
-        ld l,a
-        ld a,8
-.ac:    ld (hl),$07
-        inc l
-        dec a
-        jr nz,.ac
+        ld c,0                          ; colours: green, bright where the beam is
+.row:   ld a,c
+        call bright
+        ld a,$04
+        jr nc,.dim
+        ld a,$44
+.dim:   ld d,0
+        ld e,8
+        call rad_attr
+        ld a,c
+        add a,8
+        ld c,a
+        cp 48
+        jr c,.row
+        ld a,(bar_b)
+        or a
+        jr z,.pods
+        ld hl,BAR_BOX+4                 ; barrier
+        call in_barrier.entry
+        ld d,(hl)
+        inc hl
+        ld e,(hl)
+        inc hl
+        ld c,(hl)
+        inc hl
+        ld b,(hl)
+.bar:   ld a,c
+        call rad_line
         ld a,l
-        add a,32-RAD_COL-8
+        add a,d
         ld l,a
-        djnz .at
-        ld ix,obj_tab
+        ld a,c
+        rrca
+        ld a,$DD
+        jr c,.odd
+        ld a,$77
+.odd:   push de
+.bc:    ld (hl),a
+        inc l
+        dec e
+        jr nz,.bc
+        pop de
+        ld a,$06
+        call rad_attr
+        inc c
+        djnz .bar
+.pods:  ld ix,obj_tab
         ld b,NOBJ
 .o:     push bc
         ld a,(ix+0)
         dec a
-        cp T_BEAM
+        cp T_FLOOR
         jr nc,.n                        ; empty, blast
-        ld c,(ix+2)
         ld d,(ix+1)
-        cp T_BEAM-1
-        ld a,(ix+3)
-        jr z,.beam
-        cp RAD_NEAR
-        ld b,7
-        ld e,$FE
-        jr c,.big
-        ld b,4
-        ld e,$78
-.big:   ld a,$42
-        call blip
-        jr .n
-.beam:  cp RAD_NEAR
+        ld c,(ix+2)
         ld b,5
-        jr c,.thick
-        ld b,2
-.thick: call bar
+        ld e,$F8
+        ld a,$02
+        call blip
 .n:     ld de,8
         add ix,de
         pop bc
@@ -119,7 +174,13 @@ blip:                                   ; D = x, C = y in the canyon, B = lines,
         rrca
         and 7
         ld d,a                          ; column
-        call top
+        srl c
+        ld a,47+2
+        sub c
+        sub b
+        jr nc,.y
+        xor a
+.y:     ld c,a
 .p:     ld a,c
         cp 48
         ret nc
@@ -127,97 +188,21 @@ blip:                                   ; D = x, C = y in the canyon, B = lines,
         ld a,l
         add a,d
         ld l,a
-        push hl
-        push bc
-.bits EQU $+1
-        ld bc,0
-        ld a,(hl)
-        or b
-        ld (hl),a
-        ld a,h                          ; attribute of the same cell
-        and $80
-        or $5A
-        ld h,a
-.col EQU $+1
-        ld b,0
-        ld (hl),b
-        ld a,c
-        or a
-        jr z,.one
-        ld a,d
-        cp 7
-        jr z,.one
-        inc l
-        ld (hl),b
-        ld a,c
-        pop bc
-        pop hl
-        inc l
+        ld a,(.bits+1)
         or (hl)
         ld (hl),a
-        jr .q
-.one:   pop bc
-        pop hl
-.q:     inc c
-        djnz .p
-        ret
-
-top:                                    ; C = height, B = lines -> C = first radar line
-        srl c
-        ld a,b
-        srl a
-        add a,c
-        ld c,a
-        ld a,47
-        sub c
-        jr nc,.y
-        xor a
-.y:     ld c,a
-        ret
-
-bar:    call top                        ; girder at height C, B lines, from wall to wall
-        ld a,(ix+5)
-        cp S_NARROW
-        ld de,8                         ; D = first cell, E = cells
-        jr nz,.l
-        ld de,2*256+4
-.l:     ld a,c
-        call rad_line
-        ld a,l
-        add a,d
-        ld l,a
-        push bc
-        ld b,h
-        ld c,e
-.c:     ld a,(hl)
-        or $EE
-        ld (hl),a
-        ld a,h
-        and $80
-        or $5A
-        ld h,a
-        ld (hl),$46
-        ld h,b
         inc l
-        dec c
-        jr nz,.c
-        pop bc
+        ld e,1
+        ld a,(.bits)
+        or a
+        jr z,.one
+        inc e
+        or (hl)
+        ld (hl),a
+.one:
+.col EQU $+1
+        ld a,0
+        call rad_attr
         inc c
-        djnz .l
-        ret
-
-rad_line:                               ; A = radar line -> HL = its first byte; keeps BC DE
-        ld l,a
-        and 7
-        ld h,a
-        ld a,(scr_or)
-        or $50
-        or h
-        ld h,a
-        ld a,l
-        and $38
-        add a,a
-        add a,a
-        add a,(RAD_ROW-16)*32+RAD_COL
-        ld l,a
+        djnz .p
         ret
