@@ -228,26 +228,31 @@ hud_step:
         or a
         ret z
         dec (hl)
-        ld bc,18*256+2
+        ld bc,14*256
         call cell_addr
         ld hl,(score)
         call num5
-        ld bc,20*256+2
+        ld bc,18*256
         call cell_addr
         ld hl,(best)
         call num5
-        ld bc,18*256+23
+        ld bc,14*256+24
         call cell_addr
         ld a,(sector)
         add a,'0'
-        call print_char
-        ld hl,txt_of
-        call print
-        ld bc,21*256+23
+        call print_tall
+        ld a,'/'
+        call print_tall
+        ld a,'0'+SECTORS
+        call print_tall
+        ld bc,18*256+24
         call cell_addr
         ld hl,(kills)
         call num3
-        ld bc,22*256+2                  ; hull bar
+        ld bc,22*256                  ; hull: tall bars over two rows
+        call .bars
+        ld bc,23*256
+.bars:  push bc
         call cell_addr
         ld a,(hull)
         ld c,a
@@ -260,7 +265,7 @@ hud_step:
         ld a,$7E
 .e:     push de
         push bc
-        ld b,6
+        ld b,7
         inc d
 .f:     ld (de),a
         inc d
@@ -269,7 +274,7 @@ hud_step:
         pop de
         inc e
         djnz .b
-        ld bc,22*256+2
+        pop bc
         call cell_addr
         ld a,(hull)
         cp 3
@@ -278,6 +283,32 @@ hud_step:
         ld a,$45
 .r:     ld b,HULL
         jp attr_run
+
+print_tall:                             ; like print_char, two rows high
+        push hl
+        push de
+        call glyph_at
+        ld b,8
+.l:     ld a,(hl)
+        inc hl
+        ld (de),a
+        inc d
+        ld (de),a
+        inc d
+        ld a,b
+        cp 5
+        jr nz,.s
+        ld a,d                          ; second cell
+        sub 8
+        ld d,a
+        ld a,e
+        add a,32
+        ld e,a
+.s:     djnz .l
+        pop de
+        inc e
+        pop hl
+        ret
 
 num5:   ld bc,-10000
         call digit
@@ -289,16 +320,15 @@ num3:   ld bc,-100
         call digit
         ld a,l
         add a,'0'
-        jp print_char
+        jp print_tall
 digit:  ld a,'0'-1
 .l:     inc a
         add hl,bc
         jr c,.l
         sbc hl,bc
-        jp print_char
+        jp print_tall
 
 txt_name:   db "GLASSCUT",0
 txt_fire:   db "PRESS FIRE",0
-txt_of:     db "/4",0
 txt_sector: db "SECTOR "
 .n:         db "1",0

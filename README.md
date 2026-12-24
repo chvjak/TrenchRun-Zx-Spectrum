@@ -10,7 +10,7 @@ Load `dist/glasscut.sna`, or `dist/glasscut.tap` (choose 48 BASIC, `LOAD ""`; 12
 | Q / A, cursor 7 / 6, Kempston | up / down |
 | SPACE, M, 0, Kempston fire | lasers (hold) |
 
-The radar in the dashboard is a cross-section of the canyon seen from behind: green rock, red pods, the next barrier in yellow, your ship in white. The sweep is decoration.
+The radar in the dashboard has a map of the canyon ahead on top and a cross-section seen from behind below it, both to the same width: rock green, barriers yellow, pods red, your ship white. What comes nearer grows from faint dots to a bright mark, and fades once you pass it.
 
 Four sectors. A shot costs one hull cell, a barrier two; each new sector repairs one.
 

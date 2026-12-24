@@ -37,8 +37,8 @@ def generate():
     p += 'T_ORB:\n' + ref(lambda n, s: at[f'ORB{n}_{s}'], 0, 1, 2, 3) + 'T_SIGHT:\n' + ref(lambda n, s: at[f'SIGHT{s}'], 0) + f"SHIPCOL EQU {at['SHIPCOL']}\n"
     p += 'BAR_BOX:                                ; what may not touch it (x0 x1 y0 y1, margins included), then its place on the radar\n'
     for k, x0, x1, y0, y1 in canyon.BARS:
-        g = [round(v * 32) for v in (x0, x1, y0, y1)]; c0, c1 = (2, 6) if k == 'N' else (0 if x0 < -1 else 4, 8 if x1 > 1 else 4); l0 = max(0, 47 - g[3] // 2)
-        p += '        db ' + ','.join(str(v) for v in (max(-120, g[0] - 12), min(120, g[1] + 12), g[2] - 7, g[3] + 7, c0, c1 - c0, l0, 48 - g[2] // 2 - l0 if g[2] else 48 - l0)) + '\n'
+        g = [round(v * 32) for v in (x0, x1, y0, y1)]; c0, c1 = (3, 9) if k == 'N' else (1 if x0 < -1 else 6, 11 if x1 > 1 else 6); l0 = max(153, 189 - g[3] * 3 // 8)
+        p += '        db ' + ','.join(str(v) for v in (max(-120, g[0] - 12), min(120, g[1] + 12), g[2] - 7, g[3] + 7, c0, c1 - c0, l0, 189 - g[2] * 3 // 8 - l0)) + '\n'
     w = lambda n, d: open('gen/' + n, 'wb').write(d if isinstance(d, bytes) else d.encode())
     w('const.inc', '\n'.join(const) + '\n'); w('ptrs.inc', p); w('music.inc', gen.music()); w('tables.bin', t); w('font.bin', gen.font()); w('screen.bin', gen.screen())
     for r in room: w(r[0].lower() + '.bin', r[3])

@@ -219,11 +219,11 @@ txt_won:    db "CANYON CLEARED",0
         PAGE 0
         ORG $C000
         INCBIN "../gen/view0.bin"
+        INCLUDE "logic.asm"
+        DISPLAY "bank 0 end ",/H,$
+        ASSERT $ > $C000
         PAGE 7
         ORG $DB00
         INCBIN "../gen/bin7.bin"
-        INCLUDE "radar7.asm"
-        DISPLAY "bank 7 end ",/H,$
-        ASSERT $ > $DB00
         PAGE 0
         SAVESNA "../build/glasscut.sna",start
