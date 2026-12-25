@@ -17,58 +17,7 @@ STEP_T EQU 3                            ; frames per picture
         INCLUDE "../gen/music.inc"
         INCLUDE "../gen/ptrs.inc"
 
-flip:                                   ; wait until the last picture was up for STEP_T frames, show the finished one, draw on the other
-        ld hl,ticks
-.w:     halt
-        ld a,(hl)
-        cp STEP_T
-        jr c,.w
-        ld (hl),0
-        ld (late),a
-        ld a,(scr_or)
-        xor $80
-        ld (scr_or),a
-        ld a,$10                        ; now drawing on bank 7 -> bank 5 is on show
-        jr nz,.s
-        ld a,$18
-.s:     ld (setbank.shown),a
-        ld a,7
-        call setbank
-        ld hl,frames
-        inc (hl)
-        ret
-
-isr:    ld (.hl),hl                     ; the return address may have landed on a tile, on the word that DE still holds: put it back
-        pop hl
-        ld (.pc),hl
-        push de
-        ld (.sp),sp
-        ld sp,isr_stack
-        push af
-        push de
-        push bc
-        ld hl,ticks
-        inc (hl)
-        call music_tick
-        ld a,(border)
-        or a
-        jr z,.x
-        dec a
-        ld (border),a
-        and 2                           ; flash red when hit
-.x:     out ($FE),a
-        pop bc
-        pop de
-        pop af
-.sp EQU $+1
-        ld sp,0
-        inc sp
-        inc sp
-.hl EQU $+1
-        ld hl,0
-        ei
-.pc EQU $+1
-        jp 0
+        INCLUDE "frame.asm"
 
 KEY_L EQU 0
 KEY_R EQU 1
@@ -170,13 +119,19 @@ start:  di
         ld a,d
         cp high TADR+4
         jr nz,.adr
+        ld hl,high_code                 ; the page behind them
+        ld de,full
+        ld bc,wreck_end-full
+        ldir
         ld hl,$4000                     ; both screens start with the same frame
         ld de,$C000
         ld bc,6912
         ldir
         ei
         jp title
-        ds 512-($-MAPBUF)
+high_code:
+        INCLUDE "wreck.asm"
+        ds 768-($-MAPBUF)
         DISPLAY "tables end ",/H,$
         ds 2                            ; every tile: 8 bytes, then 2 spare ones that guard the next
 TILES:  INCBIN "../gen/tiles.bin"
@@ -195,7 +150,7 @@ stack_top:
         ORG $BE00
         ds 257
 RECIP:  INCBIN "../gen/recip.bin"        ; 65536/n, n < 100: low bytes, high bytes
-txt_keys:   db "O P Q A  FIRE SPACE",0
+txt_keys:   db "OPQA  FIRE SPACE",0
 txt_over:   db "HULL LOST",0
 txt_won:    db "CANYON CLEARED",0
         ASSERT $ <= $C000
@@ -213,6 +168,10 @@ txt_won:    db "CANYON CLEARED",0
         PAGE 4
         ORG $C000
         INCBIN "../gen/view4.bin"
+        ORG $C000
+        INCLUDE "boom.asm"
+        DISPLAY "boom.asm end ",/H,$
+        ASSERT $ <= $C000+BOOM_ROOM
         PAGE 6
         ORG $C000
         INCBIN "../gen/view6.bin"

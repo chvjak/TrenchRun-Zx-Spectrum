@@ -1,7 +1,8 @@
 """Tables, sprites, font, score and first screen of GLASSCUT. Everything is computed here; no art files."""
 import numpy as np
 from PIL import Image, ImageDraw
-VROW, VH = 0, 104                 # view: first cell row, pixel height 
+FLY_Y = 21                        # added to the heights in flight()
+VROW, VH, VCOLS = 2, 152, 20      # view: first cell row, pixel height, cells across
 F, ZU = 100, 5                             # focal length px; world units per z step
 # lettering: hairlines above, heavy strokes below, 7 x 7
 ART = {l[0]: l[2:].split('/') for l in '''A .#####./.#...#./.#...#./#######/##...##/##...##/##...##
@@ -81,12 +82,18 @@ def runs(m, i, sh):
 
 
 def ship(roll):
-    """A manta-like glider from behind: arched blades that droop at the tips, one round drive, a split keel"""
-    a = Art(48, 26); t = np.radians(roll * 13); R = lambda P: [(24 + (x - 24) * np.cos(t) - (y - 12) * np.sin(t), 12 + (x - 24) * np.sin(t) + (y - 12) * np.cos(t)) for x, y in P]
+    """A space plane from behind: slim six-sided hull with one round main drive, a small engine on each side, a tail fin, and four slim
+    wings in a cross, the upper pair longer and cranked; a gun at every tip"""
+    a = Art(48, 26); t = np.radians(roll * 11); k = 1 - .14 * abs(roll)          # banked it is drawn a little smaller, to fit
+    R = lambda P: [(24 + k * ((x - 24) * np.cos(t) - (y - 13) * np.sin(t)), 13 + k * ((x - 24) * np.sin(t) + (y - 13) * np.cos(t))) for x, y in P]
     mir = lambda P: [(48 - x, y) for x, y in P]
-    wing = [(20, 9), (12, 5), (5, 8), (1.5, 18), (6, 14), (12, 12), (20, 15)]; vein = [(18, 11.5), (11, 8.6), (7, 10), (11, 10.4)]
-    for f in (list, mir): a.p(R(f(wing))); a.p(R(f(vein)), 0, .3); a.p(R(f([(21, 17), (18, 23), (22, 19)])))
-    a.p(R([(18, 10), (21, 4), (27, 4), (30, 10), (29, 17), (24, 20), (19, 17)])); a.o(24, 12.5, 4.6); a.o(24, 12.5, 2.2, 0, .1); a.o(24, 12.5, 1.1, 1, .1)
+    up, low = [(21, 10), (12, 6.6), (4, 1.6), (3, 3.6), (11, 9.2), (20, 13)], [(20, 14), (12, 18.2), (6, 23), (7.4, 24.6), (13, 20.6), (21, 17)]
+    for f in (list, mir):
+        a.p(R(f(up)), 1, .8); a.p(R(f(low)), 1, .8)
+        a.p(R(f([(2, 0.6), (5, .6), (5, 5.4), (2, 5.4)])), 1, .7); a.p(R(f([(5, 20.6), (8, 20.6), (8, 25.4), (5, 25.4)])), 1, .7)
+        q = R(f([(16.4, 13.2)]))[0]; a.o(*q, 3.1, 1, .8); a.o(*q, 1.4, 0, .1)
+    a.p(R([(23, 2), (25, 2), (26, 8), (22, 8)]), 1, .7); a.p(R([(21, 7), (27, 7), (30, 13), (27, 19.5), (21, 19.5), (18, 13)]))
+    q = R([(24, 13.4)])[0]; a.o(*q, 3.9, 0, .2); a.o(*q, 2.5, 1, .1); a.o(*q, 1., 0, .1)
     return a.get()
 
 
@@ -122,6 +129,14 @@ def orb():
     a = Art(16, 16); a.o(8, 8, 6.6); a.o(8, 8, 4.3, 0, .1); a.o(8, 8, 2.6, 1, .1); return a
 
 
+def flight(n):
+    """the ship in picture n of the way in: roll 0..2 + height on the screen * 4"""
+    import canyon
+    k = n - canyon.CRUISE; q = k / canyon.DIVE
+    if k < 0: return 1 + 4 * (47 + round(2 * np.sin(n * np.pi / 4)))
+    return (2 if .05 <= q < .46 else 0 if .58 <= q < .84 else 1) + 4 * (47 + round(5 * np.sin(np.pi * q)))
+
+
 def sight():
     m = np.zeros((9, 9), bool); m[4, [0, 1, 2, 6, 7, 8]] = 1; m[[0, 1, 2, 6, 7, 8], 4] = 1; o = m.copy()
     for d in (1, -1): o |= np.roll(m, d, 0) | np.roll(m, d, 1)
@@ -153,7 +168,7 @@ def tables():
     size = [next((i for i, (w, _) in enumerate(POD) if w <= 34 * F / ZU / max(k, 1) * 1.05), 5) for k in range(256)]
     osz = [next((i for i, w in enumerate(ORB) if w <= 14 * F / ZU / max(k, 1) * 1.1), 3) for k in range(256)]
     r = [min(65535, 65536 // max(1, k)) for k in range(100)]; open('gen/recip.bin', 'wb').write(bytes(v & 255 for v in r) + bytes(v >> 8 for v in r))
-    return [('SQ', q & 255), ('SQH', q >> 8), ('SCALE', scale), ('SCRHI', np.where(x < 128, y >> 3 & 0x18 | y & 7 | 0x40, (y - 128) << 2 & 0xE0)), ('SIZES', np.array(size) * 8 + osz)]
+    return [('SQ', q & 255), ('SQH', q >> 8), ('SCALE', scale), ('SCRHI', y >> 3 & 0x18 | y & 7 | 0x40), ('SCRLO', y << 2 & 0xE0), ('SIZES', np.array(size) * 8 + osz)]
 
 
 # ---------------------------------------------------------------- score: an own tune in D minor, 16 rows a pattern
@@ -165,7 +180,7 @@ D = {'d0': 'k...h...k.k.h...', 'd1': 'k.h.s.h.k.hks.h.', 'd2': 'k.h.s.hkk.s.s.ss
 ORDER = ['b1 - d0', 'b2 - d0', 'b3 - d0', 'b4 - d2', 'b1 a1 d1', 'b2 a2 d1', 'b3 a3 d1', 'b4 a4 d2', 'b1 c1 d1', 'b2 c2 d1', 'b3 a3 d1', 'b4 a4 d2']
 
 
-def music():
+def music(P=P, D=D, ORDER=ORDER):
     names = list(P) + list(D); note = lambda s: 0 if s == '.' else int(s[-1]) * 12 + N[s[:-1]] - 11; J = lambda v: ','.join(map(str, v))
     o = ['M_PERIODS: dw ' + J(min(4095, round(1773400 / 16 / (440 * 2 ** ((k - 46) / 12)))) for k in range(1, 61)), 'M_PATTERNS:']
     o += ['        db ' + J(note(x) for x in v.split()) for v in P.values()] + ['        db ' + J('.ksh'.index(x) for x in v) for v in D.values()] + ['M_ORDER:'] + ['        db ' + J(names.index(x) for x in l.split()) for l in ORDER]
@@ -178,9 +193,9 @@ def screen():
     def text(r, c, s, at):
         a[r, c:c + len(s)] = at
         for k, ch in enumerate(s): b[r * 8 + 1:r * 8 + 8, (c + k) * 8:(c + k) * 8 + 8] = glyph(ch)[1:]
-    for r, c, s, n in ((13, 0, 'SCORE', 5), (17, 0, 'BEST', 5), (21, 0, 'HULL', 0), (13, 24, 'SECTOR', 3), (17, 24, 'PODS', 3)): text(r, c, s, 0x05); a[r + 1, c:c + n] = 0x47; a[r + 2, c:c + n] = 0x45     # numbers in two tones
-    b[152, 80:176] = 1; a[13:24, 10:22] = 0x04                                                              # radar, cells 10..21: map above, cross-section below
-    o = (np.abs(xx - 222) + np.abs(yy - 180) * 2.6); q = (yy > 169) & (np.abs(xx - 222) < 32); b |= q & ((o < 5) | (o > 9) & (o < 12) | (o > 17) & (o < 20) | (o > 26) & (o < 28)); a[21:24, 23:32] = 0x05
+    b[e, 160:] = 0; b[VROW * 8 - 1, :160] = 1
+    text(21, 20, 'SCORE', 0x05); text(21, 27, 'HULL', 0x05); a[22, 20:24] = 0x47; a[23, 20:24] = 0x45      # numbers in two tones
+    b[128, 160:] = 1; a[:21, 20:] = 0x04                                                                    # radar, cells 20..31: map above, cross-section below
     raw = np.packbits(b, 1); s = np.zeros(6144, np.uint8)
     for y in range(192): o = (y & 0xC0) << 5 | (y & 7) << 8 | (y & 0x38) << 2; s[o:o + 32] = raw[y]
     return s.tobytes() + a.astype(np.uint8).tobytes()

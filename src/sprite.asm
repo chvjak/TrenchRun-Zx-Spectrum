@@ -50,7 +50,7 @@ draw_spr:                               ; HL -> 4 pointers, (sx) (sy) = centre i
         ret z
         ld l,a                          ; L = bytes to draw
         add a,b
-        sub 32
+        sub VCOLS
         jr c,.fit
         ld h,a                          ; H = skipped on the right
         ld a,l
@@ -131,7 +131,7 @@ draw_spr:                               ; HL -> 4 pointers, (sx) (sy) = centre i
 .or EQU $+1
         or 0
         ld b,a
-        set 7,l
+        inc h
         ld a,(hl)
 .cx EQU $+1
         add a,0
@@ -243,7 +243,7 @@ draw_ship:                              ; at (sx),(sy); always inside the view
 .or EQU $+1
         or 0
         ld b,a
-        set 7,l
+        inc h
         ld a,(de)
         inc de
         add a,(hl)
@@ -450,6 +450,8 @@ draw_bolt:                              ; IX -> on, x, y, z, light colour. Two s
         add hl,hl
         ret
 .stamp: ld a,h                          ; H = x, D = y: 3 px wide, 3 lines, cell in the bolt's colour
+        cp VCOLS*8
+        ret nc
         and 7
         ld c,a
         ld a,h
@@ -466,7 +468,7 @@ draw_bolt:                              ; IX -> on, x, y, z, light colour. Two s
         ld h,high SCRHI
         ld a,(scr_or)
         or (hl)
-        set 7,l
+        inc h
         ld l,(hl)
         ld h,a
         ld a,l

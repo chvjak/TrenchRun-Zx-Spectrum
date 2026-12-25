@@ -15,7 +15,24 @@ update0:
         call objects
         call shots
         call pass_barrier
-        jp spawn
+        call far_pods
+        ld a,(lost)                     ; the burning ship lights the canyon
+        or a
+        ret z
+        ld a,(over)
+        cp 8                            ; and goes up a second time
+        ld a,2
+        jp z,play_sfx
+        ld a,(over)
+        cp FULL_A                       ; then there is only fire to be seen
+        ret nc
+        ld a,(shipx+1)
+        ld d,a
+        ld a,(shipy+1)
+        ld e,a
+        ld c,SHIP_Z
+        ld a,L_AMBER
+        jp add_light
 
 ; signed speed (HL) eases towards A
 ease:   sub (hl)
@@ -148,17 +165,24 @@ camera: ld a,(shipx+1)                  ; the window follows in whole cells, the
         rr l
         add hl,de
         ld a,h
-        add a,128
+        add a,VCOLS*4
         ld (ship_sx),a
-        ld a,(shipy+1)
-        ld b,a
-        ld a,90
-        sub b
-        rrca
-        rrca
-        rrca
-        rrca
-        and 7
+        ld a,(shipy+1)                  ; 14..82 -> 5..0
+        neg
+        add a,82
+        ld e,a
+        push de
+        ld a,19
+        call mul8
+        pop de
+        ld a,215
+        push hl
+        call mul8
+        ld a,h
+        add a,40
+        ld (ship_sy),a
+        pop hl
+        ld a,h
         ld (pany),a
         add a,a
         add a,a
@@ -166,10 +190,40 @@ camera: ld a,(shipx+1)                  ; the window follows in whole cells, the
         neg
         add a,VPY
         ld (vpy),a
-        ld a,99
-        sub b
-        ld (ship_sy),a
         ret
+
+; Pods far ahead are only on the map: same 8 bytes as an object, but the distance counts lines of the map (4 z steps, one a picture)
+far_pods:
+        ld ix,far_tab
+        ld b,NFAR
+.l:     ld a,(ix+0)
+        or a
+        jr z,.n
+        dec (ix+3)
+        ld a,(ix+3)
+        cp SPAWN_Z/4
+        jr nz,.n
+        push bc                         ; near enough: becomes an object
+        push ix
+        ld a,(head)
+        inc a
+        and NOBJ-1
+        ld (head),a
+        call obj_at
+        ld (ix+7),0
+        push ix
+        pop de
+        pop hl
+        push hl
+        ld bc,8
+        ldir
+        ld (ix+3),SPAWN_Z
+        pop ix
+        ld (ix+0),0
+        pop bc
+.n:     ld de,8
+        add ix,de
+        djnz .l
 
 spawn:  ld hl,gap                       ; a pod every 210 z steps or so, a little more often in later sectors
         ld a,(hl)
@@ -189,14 +243,28 @@ spawn:  ld hl,gap                       ; a pod every 210 z steps or so, a littl
         ld a,(over)
         or a
         ret nz
-        ld a,(head)
-        inc a
-        and NOBJ-1
-        ld (head),a
-        call obj_at
-        ld (ix+3),SPAWN_Z
-        ld a,SPAWN_Z
-        call section_at
+        ld ix,far_tab
+        ld de,8
+        ld b,NFAR
+.free:  ld a,(ix+0)
+        or a
+        jr z,.use
+        add ix,de
+        djnz .free
+        ret
+.use:   ld (ix+3),FAR_D
+        ld a,(phase)
+        add a,FAR_D
+        rrca
+        rrca
+        rrca
+        rrca
+        and 15
+        ld e,a
+        ld hl,way
+        add hl,de
+        ld a,(hl)
+        and 3
         ld (ix+5),a
         call random
         and 15
@@ -389,7 +457,7 @@ pass_barrier:                           ; called once per picture: is it beside 
 barrier_cells0:
         ld hl,bar_runs
         ld (hl),255
-        ld (.run),hl
+        ld (spans.run),hl
         ld a,(bar_b)
         or a
         ret z
@@ -414,87 +482,287 @@ barrier_cells0:
         add a,(hl)
         inc hl
         ld c,a                          ; C = window row
-.seg:   ld a,(hl)
-        inc hl
-        ld (.kind),a
-        rlca
-        jr nc,.same
-        inc c
-.same:  ld b,(hl)                       ; B = cells
-        inc hl
-        ld a,b
-        or a
-        jr z,.seg
-        inc a
-        ret z
-   ld e,b                          ; next span
-        ld d,0
-        push hl
-        add hl,de
-        ex (sp),hl
-        ld a,c
-        cp CROWS
-        jr nc,.skip
-        ld a,(panx)
-        ld e,a
-.kind EQU $+1
-        ld a,0
-        and 63
-        sub e
-        jr nc,.left
-        ld e,a                          ; cut on the left: E = -cells
-        add a,b
-        jr nc,.skip
-        jr z,.skip
-        ld b,a
-        xor a
-        sub e
-        ld e,a
-        ld d,0
-        add hl,de
-        xor a
-.left:  cp 32
-        jr nc,.skip
-        ld d,a                          ; D = column
-        add a,b
-        sub 33
-        jr c,.fit
-        ld a,32
-        sub d
-        ld b,a
-.fit:   ld a,(.kind)
-        bit 6,a
-        jr z,.plain
-        push hl
-.run EQU $+1
-        ld hl,0
-        ld (hl),c
-        inc hl
-        ld (hl),d
-        inc hl
-        ld (hl),b
-        inc hl
-        ld (hl),255
-        ld (.run),hl
-        pop hl
-.plain: push bc
-        ld a,c
-        rrca
-        rrca
-        rrca
-        ld e,a
-        and $E0
-        or d
-        ld d,a
-        ld a,e
-        and 1
-        add a,high MAPBUF
-        ld e,d
-        ld d,a
-        ld c,b
-        ld b,0
-        ldir
-        pop bc
-.skip:  pop hl
-        jr .seg
+        jp spans
 
+advance:
+        ld hl,phase
+        inc (hl)
+        ld a,(hl)
+        cp VIEWS
+        ret c
+        ld (hl),0
+        ld hl,way+1
+        ld de,way
+        ld bc,WAY_N-1
+        ldir
+        dec de                          ; DE = the last but one: what may follow it?
+        ld a,(de)
+        ld (.last),a
+        and 3
+        ld b,a
+        call random
+        and 7
+        dec b
+        jr z,.narrow
+        dec b
+        jr z,.gallery
+        cp 3                            ; wide -> wide, narrow, gallery
+        ld c,S_WIDE
+        jr c,.set
+        cp 6
+        ld c,S_NARROW
+        jr c,.set
+        ld c,S_GALLERY
+        jr .set
+.narrow:
+        ld c,S_NARROW
+        jr .may
+.gallery:
+        ld c,S_WIDE
+.may:   cp 3                            ; else back to wide
+        jr c,.set
+        ld c,S_WIDE
+.last EQU $+1
+.set:   ld a,0                          ; a barrier only where the section before is of the same kind and has none
+        cp c
+        jr nz,.none
+        cp S_GALLERY
+        jr z,.none
+        ld a,(sector)
+        add a,4
+        ld b,a
+        call random
+        and 15
+        cp b
+        jr nc,.none
+        ld hl,bar_last                  ; never the same kind twice running
+        bit 0,c
+        jr z,.four
+        inc hl                          ; narrow: 5, 6 in turn; wide: 1..4
+        ld a,(hl)
+        xor 1
+        ld (hl),a
+        add a,4
+        jr .wide
+.four:  call random
+        and 1
+        inc a
+        ld hl,bar_last
+        add a,(hl)
+        ld (hl),a
+        and 3
+.wide:  inc a
+        add a,a
+        add a,a
+        or c
+        ld c,a
+.none:  ld a,c
+        ld (way+WAY_N-1),a
+        call next_sector
+        ld hl,(way)
+        ld a,l
+        and 3
+        ld l,a
+        ld a,h
+        and 3
+        ld h,a                     ; number of the pair of sections to show
+        ld a,l
+        add a,a
+        add a,l
+        add a,h
+        ld e,a
+        ld d,0
+        ld hl,.pairs
+        add hl,de
+        ld a,(hl)
+        ld (vpair),a
+        ret
+.pairs: db 0,1,2, 4,3,0, 5              ; WW WN WG, NW NN -, GW
+
+; ---------------------------------------------------------------- player's lasers: 5 bytes: on, x, y, z, light
+shoot:  ld hl,cool
+        ld a,(hl)
+        or a
+        jr z,.r
+        dec (hl)
+        ret
+.r:     ld a,(over)
+        or a
+        ret nz
+        ld a,(keys)
+        bit KEY_FIRE,a
+        ret z
+        ld hl,bolt_tab
+        ld de,5
+        ld b,NBOLT
+.f:     ld a,(hl)
+        or a
+        jr z,.go
+        add hl,de
+        djnz .f
+        ret
+.go:    ld (hl),1
+        inc hl
+        ld a,(shipx+1)
+        ld (hl),a
+        inc hl
+        ld a,(shipy+1)
+        ld (hl),a
+        inc hl
+        ld (hl),SHIP_Z
+        inc hl
+        ld (hl),L_CYAN
+        ld a,FIRE_GAP
+        ld (cool),a
+        ld a,1
+        jp play_sfx
+
+BOLT_V EQU 14
+bolts:  ld ix,bolt_tab
+        ld b,NBOLT
+.l:     push bc
+        ld a,(ix+0)
+        or a
+        jr z,.n
+        dec a
+        jr nz,.fly                      ; the first picture shows it at the muzzle
+        ld (ix+0),2
+        jr .lit
+.fly:   ld a,(ix+3)
+        add a,BOLT_V
+        ld (ix+3),a
+        cp VIEW_Z
+        jr c,.hit
+.off:   ld (ix+0),0
+        jr .n
+.hit:   ld a,(bar_b)                    ; a barrier stops it
+        or a
+        jr z,.free
+        ld a,(bar_k)
+        add a,a
+        add a,a
+        ld c,a
+        ld a,(ix+3)
+        sub c
+        cp BOLT_V+ZSPEED
+        jr nc,.free
+        ld d,(ix+1)
+        ld e,(ix+2)
+        call in_barrier
+        jr c,.off
+.free:  call bolt_hits
+        jr c,.off
+.lit:   ld a,(ix+3)
+        cp 82
+        jr nc,.n
+        ld c,a
+        ld d,(ix+1)
+        ld e,(ix+2)
+        ld a,(ix+4)
+        call add_light
+.n:     ld de,5
+        add ix,de
+        pop bc
+        djnz .l
+        ret
+
+bolt_hits:                              ; IX = bolt -> carry if it hit a pod
+        ld iy,obj_tab
+        ld b,NOBJ
+.l:     ld a,(iy+0)
+        dec a
+        cp T_FLOOR
+        jr nc,.n
+        ld a,(ix+3)                     ; within -4..+22 behind the pod: more than one picture's approach
+        sub (iy+3)
+        add a,4
+        cp 27
+        jr nc,.n
+        ld a,(ix+1)
+        sub (iy+1)
+        call absa
+        cp 25
+        jr nc,.n
+        ld a,(ix+2)
+        sub (iy+2)
+        call absa
+        cp 20
+        jr nc,.n
+        ld (iy+0),T_BOOM
+        ld (iy+4),0
+        ld hl,(score)
+        ld de,25
+        add hl,de
+        ld (score),hl
+        ld hl,(kills)
+        inc hl
+        ld (kills),hl
+        ld a,2
+        ld (dirty),a
+        call play_sfx
+        scf
+        ret
+.n:     ld de,8
+        add iy,de
+        dec b
+        jp nz,.l
+        or a
+        ret
+
+objects:
+        ld ix,obj_tab
+        ld b,NOBJ
+.l:     push bc
+        ld a,(ix+0)
+        or a
+        jp z,.n
+        ld c,a
+        ld a,ZSPEED
+        ld b,a
+        ld a,(ix+3)
+        sub b
+        jr c,.gone
+        ld (ix+3),a
+        cp SHIP_Z-2
+        jr nc,.live
+.gone:  ld (ix+0),0
+        jr .n
+.live:  ld a,c
+        cp T_BOOM
+        jr z,.boom
+        ld a,(ix+3)
+        cp VIEW_Z
+        jr nc,.n
+        dec (ix+4)
+        jr nz,.n
+        ld a,(reload)
+        ld (ix+4),a
+        ld a,(ix+3)
+        cp 56
+        call nc,pod_fire
+        jr .n
+.boom:  inc (ix+4)
+        ld a,(ix+4)
+        cp 9
+        jr nc,.gone
+        cp 7
+        jr nc,.n
+        ld d,(ix+1)
+        ld e,(ix+2)
+        ld c,(ix+3)
+        ld a,L_AMBER
+        call add_light
+.n:     ld de,8
+        add ix,de
+        pop bc
+        dec b
+        jp nz,.l
+        ret
+
+run_in:                                 ; a new canyon: fly B pictures without the ship; 96 fill the map
+.l:     push bc
+        call advance
+        call far_pods
+        pop bc
+        djnz .l
+        ret

@@ -3,7 +3,7 @@ pattern, brightness, and the twin that is shown when a laser lights the cell. A 
 import hashlib, multiprocessing, os
 import numpy as np
 import canyon
-SPLIT, N = 8, 256
+SPLIT, N, WAY_SAY = 11, 256, .5
 BAYER = (np.array([[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]]) + .5) / 16
 
 
@@ -24,7 +24,7 @@ def dither(a, x=np.tile(BAYER, (2, 2))): return np.packbits(a > x, axis=1)[:, 0]
 
 def library(a):
     """one library: cells (n, 2, 64) -> tile number per cell, day tiles, attributes, lit tiles, lit kinds"""
-    q, N_ = a; k = cluster(np.concatenate([q[:, 0], q[:, 1] * .45], 1), np.full(len(q), 1.), N_); tab = [[], [], [], []]
+    q, N_, w = a; k = cluster(np.concatenate([q[:, 0], q[:, 1] * .45], 1), w, N_); tab = [[], [], [], []]
     for i in range(N_):
         s = q[k == i]; day, lit = (s.mean(0) if len(s) else np.zeros((2, 64))).reshape(2, 8, 8); sharp = lambda a: np.clip(a.mean() + (a - a.mean()) * 1.25, 0, 1); day, lit = sharp(day), sharp(lit)
         hi = day.max() > .74; tab[0].append(dither(day / (1 if hi else .8))); tab[1].append(0x47 if hi else 0x07)
@@ -35,35 +35,53 @@ def library(a):
 
 def encode():
     """-> maps (views, rows, cols), per library: day tiles, attributes, lit tiles, lit kinds (0: black + hue, 1: hue + white); barriers:
-    maps like the views', and per cell 0 = as without barrier, 1 = changed, 2 = mostly barrier"""
+    maps like the views', and per cell 0 = as without barrier, 1 = changed, 2 = mostly barrier; the way in: maps of the
+    20 x 19 window. It has a small say in what tiles there are; lasers never light it"""
     f = 'build/cache/tiles-%s.npz' % hashlib.md5(open(__file__, 'rb').read() + open(canyon.__file__, 'rb').read()).hexdigest()[:12]
-    if os.path.exists(f): z = np.load(f); return [z[k] for k in 'mdalkpc']
-    V = canyon.views(); nv = len(canyon.PAIRS) * canyon.VIEWS; c = V.reshape(len(V), 3, canyon.ROWS, 8, canyon.COLS, 8).transpose(0, 2, 4, 1, 3, 5); bar = c[nv:, :, :, 2].mean((-1, -2)); c = c[:, :, :, :2] ** .8
-    base = c[[canyon.JOBS.index(j[:2]) for j in canyon.JOBS[nv:]]]; diff = np.abs(c[nv:] - base).mean((-1, -2)).max(-1); use = np.where(bar > .5, 2, np.where(diff > .05, 1, 0)).astype(np.uint8)
+    if os.path.exists(f): z = np.load(f); return [z[k] for k in 'mdalkpcw']
+    V = canyon.views(); ni = canyon.CRUISE + canyon.DIVE; W, V = V[-ni:, 0], V[:-ni]; nv = len(canyon.PAIRS) * canyon.VIEWS; c = V.reshape(len(V), 3, canyon.ROWS, 8, canyon.COLS, 8).transpose(0, 2, 4, 1, 3, 5); bar = c[nv:, :, :, 2].mean((-1, -2)); c = c[:, :, :, :2] ** .8
+    base = c[[canyon.JOBS.index(j[:2]) for j in canyon.JOBS[nv:-ni]]]; diff = np.abs(c[nv:] - base).mean((-1, -2)).max(-1); use = np.where(bar > .5, 2, np.where(diff > .05, 1, 0)).astype(np.uint8)
     m = np.zeros(c.shape[:3], np.uint8); take = np.concatenate([np.ones(m[:nv].shape, bool), use > 0]); part = [slice(0, SPLIT), slice(SPLIT, canyon.ROWS)]
-    with multiprocessing.Pool(2) as pool: L = pool.map(library, [(c[:, r][take[:, r]].reshape(-1, 2, 64), N) for r in part])
-    for r, l in zip(part, L): q = m[:, r]; q[take[:, r]] = l[0]; m[:, r] = q
-    r = [m[:nv], *[np.array([l[k] for l in L]) for k in (1, 2, 3, 4)], m[nv:], use]; os.makedirs('build/cache', exist_ok=True)
+    way = np.zeros((ni, 19, 20), np.uint8); w = W.reshape(ni, canyon.ROWS, 8, canyon.COLS, 8).transpose(0, 1, 3, 2, 4)[:, canyon.IY:canyon.IY + 19, canyon.IX:canyon.IX + 20] ** .8
+    wp = [slice(0, SPLIT - canyon.IY), slice(SPLIT - canyon.IY, 19)]; jobs = []
+    for r, p in zip(part, wp):
+        q = c[:, r][take[:, r]].reshape(-1, 2, 64); x = w[:, p].reshape(-1, 64); few = q[::7]; near = np.concatenate([((few[:, 0] ** 2).sum(1) - 2 * y @ few[:, 0].T).argmin(1) for y in np.array_split(x, 16)])      # lit as the canyon cell most like it
+        jobs.append((np.concatenate([q, np.stack([x, few[near, 1]], 1)]), N, np.concatenate([np.ones(len(q)), np.full(len(x), WAY_SAY)])))
+    with multiprocessing.Pool(2) as pool: L = pool.map(library, jobs)
+    for r, p, l in zip(part, wp, L): q = m[:, r]; n = int(take[:, r].sum()); q[take[:, r]] = l[0][:n]; m[:, r] = q; way[:, p] = l[0][n:].reshape(way[:, p].shape)
+    r = [m[:nv], *[np.array([l[k] for l in L]) for k in (1, 2, 3, 4)], m[nv:], use, way]; os.makedirs('build/cache', exist_ok=True)
     for g in os.listdir('build/cache'):
         if g.startswith('tiles-'): os.remove('build/cache/' + g)
-    np.savez(f, **dict(zip('mdalkpc', r))); return r
+    np.savez(f, **dict(zip('mdalkpcw', r))); return r
 
 
-def patches(e):
-    """per barrier and distance: first row, then spans: column + 64 if mostly barrier + 128 if one row down; cells; their tiles. Ends with (0, 255)"""
-    P, U = e[5], e[6]; out = []
-    for t, u in zip(P, U):
-        rows = np.flatnonzero(u.any(1)); at = int(rows[0]) if len(rows) else 0; o = bytearray([at])
-        for r in rows:
-            while at < r - 1: o += bytes((128, 0)); at += 1
-            down = 128 * (r > at); at = r; c = 0
-            while c < canyon.COLS:
-                n = c
-                while n < canyon.COLS and u[r, n] == u[r, c]: n += 1
-                if u[r, c]: o += bytes((c | (u[r, c] == 2) << 6 | down, n - c)) + t[r, c:n].tobytes(); down = 0
-                c = n
-        out.append(bytes(o + b'\0\xFF'))
-    return out
+def spans(t, u):
+    """the cells of map t where u: first row, then spans: column + 64 if mostly barrier + 128 if one row down; cells; their tiles. Ends with (0, 255)"""
+    rows = np.flatnonzero(u.any(1)); at = int(rows[0]) if len(rows) else 0; o = bytearray([at])
+    for r in rows:
+        while at < r - 1: o += bytes((128, 0)); at += 1
+        down = 128 * (r > at); at = r; c = 0
+        while c < canyon.COLS:
+            n = c
+            while n < canyon.COLS and u[r, n] == u[r, c]: n += 1
+            if u[r, c]: o += bytes((c | (u[r, c] == 2) << 6 | down, n - c)) + t[r, c:n].tobytes(); down = 0
+            c = n
+    return bytes(o + b'\0\xFF')
+
+
+def patches(e): return [spans(t, u) for t, u in zip(e[5], e[6])]
+
+
+def packed(e, room):
+    """views as (base or None, bytes): the fewest that must be stored as what differs from another pair with the same section in front, to fit room"""
+    m, V = e[0], canyon.VIEWS; o = [(None, q.tobytes()) for q in m]; alt = []
+    for v in range(len(m)):
+        p = canyon.PAIRS[v // V]; b = canyon.PAIRS.index(p[0] * 2) * V + v % V if p[0] * 2 in canyon.PAIRS else v
+        if b != v: alt.append((spans(m[v], (m[v] != m[b]).astype(np.uint8)), v, b))
+    for q, v, b in sorted(alt, key=lambda q: len(q[0])):
+        if sum(len(d) for _, d in o) <= room: break
+        o[v] = b, q
+    return o
 
 
 def decode(e, v, mask=None, hue=(0, 1, 1)):

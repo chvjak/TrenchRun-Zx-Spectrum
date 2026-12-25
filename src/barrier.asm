@@ -41,6 +41,91 @@ barrier_cells:
         ld a,7
         jp setbank
 
+spans:                                  ; HL = cells to put into MAPBUF (tools/tiles.py, spans), C = window row of the first; its bank is paged in
+.seg:   ld a,(hl)
+        inc hl
+        ld (.kind),a
+        rlca
+        jr nc,.same
+        inc c
+.same:  ld b,(hl)                       ; B = cells
+        inc hl
+        ld a,b
+        or a
+        jr z,.seg
+        inc a
+        ret z
+   ld e,b                          ; next span
+        ld d,0
+        push hl
+        add hl,de
+        ex (sp),hl
+        ld a,c
+        cp CROWS
+        jr nc,.skip
+        ld a,(panx)
+        ld e,a
+.kind EQU $+1
+        ld a,0
+        and 63
+        sub e
+        jr nc,.left
+        ld e,a                          ; cut on the left: E = -cells
+        add a,b
+        jr nc,.skip
+        jr z,.skip
+        ld b,a
+        xor a
+        sub e
+        ld e,a
+        ld d,0
+        add hl,de
+        xor a
+.left:  cp VCOLS
+        jr nc,.skip
+        ld d,a                          ; D = column
+        add a,b
+        sub VCOLS+1
+        jr c,.fit
+        ld a,VCOLS
+        sub d
+        ld b,a
+.fit:   ld a,(.kind)
+        bit 6,a
+        jr z,.plain
+        push hl
+.run EQU $+1
+        ld hl,0
+        ld (hl),c
+        inc hl
+        ld (hl),d
+        inc hl
+        ld (hl),b
+        inc hl
+        ld (hl),255
+        ld (.run),hl
+        pop hl
+.plain: push bc
+        ld a,c
+        rrca
+        rrca
+        rrca
+        ld e,a
+        and $E0
+        or d
+        ld d,a
+        ld a,e
+        and 3
+        add a,high MAPBUF
+        ld e,d
+        ld d,a
+        ld c,b
+        ld b,0
+        ldir
+        pop bc
+.skip:  pop hl
+        jr .seg
+
 barrier_colour:                         ; what is mostly barrier turns yellow, as bright as its tile
         ld de,bar_runs
 .l:     ld a,(de)

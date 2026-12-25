@@ -1,193 +1,197 @@
-; Radar, 96 px wide, 4 units on 3 px across. Above: map of the canyon from the ship (below) to 184 z steps ahead, a line per 4.
+; Radar, 96 px wide, 4 units on 3 px across. Above: map of the canyon from the ship (below) to 500 z steps ahead, a line per 4.
 ; Below: cross-section as seen from behind the ship. Same x in both. Rock green, barriers yellow, pods red, ship white. What comes
 ; nearer lights up: faint dots, dither, texture, then bright and solid; it fades quickly as the ship passes it.
-RAD_COL EQU 10
-MAP_N   EQU 47
-MAP_Y   EQU 105                         ; first screen line
-MAP_BOT EQU MAP_Y+MAP_N-1
-SEC_Y   EQU 153
-SEC_FLOOR EQU 189
+; The map scrolls a line per picture, so each of the two screens moves by 2: only what differs is drawn, and marks wipe the 2 lines above.
+RAD_COL EQU 20
+RAD_ROWS EQU 21                         ; score and hull are below it
+MAP_N   EQU 128
+MAP_BOT EQU MAP_N-1
+MAP_LIVE EQU 9                          ; lines at the ship that are redrawn completely
+SEC_Y   EQU 129
+SEC_FLOOR EQU 165
+SEC_Z   EQU 47                          ; lines ahead that the cross-section shows
 
-; Lines and colours are filled with PUSH, interrupts on: DE is the word an interrupt leaves below SP (see isr), so DE = blank, and the
-; two cells left of the radar must stay blank.
-radar:  ld (.sp),sp
-        ld a,MAP_Y
-        call rad_line
-        ld a,l
-        add a,12
-        ld l,a                          ; HL = end of the line
-        ld sp,tile_sp
+radar:  ld a,(scr_or)
+        ld (rock_line.or),a
+        ld hl,map_new
+        ld a,(hl)
+        or a
+        jr z,.moved
+        dec (hl)
+        xor a                           ; a new canyon: every line
+        jr .from
+.moved: ld a,(phase)                    ; the first two lines of each section that differs from the one before
+        add a,MAP_BOT-16
+        ld c,a
+        ld b,16                         ; B = sections*16 + line
+        ld hl,way
+.g:     ld a,(hl)
+        inc hl
+        xor (hl)
+        and 3
+        jr z,.same
+        push hl
+        ld a,c
+        cp MAP_N-MAP_LIVE
+        call c,map_line
+        inc b
+        dec c
+        ld a,c
+        cp MAP_N-MAP_LIVE
+        call c,map_line
+        dec b
+        inc c
+        pop hl
+.same:  ld a,c
+        sub 16
+        ld c,a
+        ld a,b
+        add a,16
+        ld b,a
+        cp WAY_N*16
+        jr c,.g
+        ld a,MAP_N-MAP_LIVE
+.from:  ld c,a
         ld a,(phase)
-        add a,MAP_N-1
-        ld iyh,a                        ; sections*16 + views from here to the line
-        call .kind
-        ld iyl,MAP_N
-.m:     ld a,iyh
-        and 7
-        jr z,.gap                       ; gaps in the rock drift by: speed
-        bit 7,b
-        jp nz,.narrow
-        ld sp,hl
-        push ix
-        DUP 4
-        push de
-        EDUP
-        push bc
-.next:  ld sp,tile_sp
-        inc h
-        ld a,h
-        and 7
-        jr z,.cell
-.n:     ld a,iyh
-        dec iyh
-        and 15
-        call z,.kind
-        dec iyl
-        jp nz,.m
-        jr .below
-.gap:   ld sp,hl
-        DUP 6
-        push de
-        EDUP
-        jr .next
-.narrow:
-        ld sp,hl
-        push bc
-        DUP 4
-        push de
-        EDUP
-        push bc
-        dec l                           ; third cell of rock on both sides
-        dec l
-        dec l
-        ld (hl),b
-        ld a,l
-        sub 7
-        ld l,a
-        ld (hl),b
-        add a,10
-        ld l,a
-        jr .next
-.cell:  ld a,l
-        add a,32
-        ld l,a
-        jr c,.n
-        ld a,h
-        sub 8
-        ld h,a
-        jr .n
-
-.below: ld a,SHIP_Z                     ; cross-section: 5 cells high, less the line above it
+        add a,MAP_BOT
+        sub c
+        ld b,a
+.f:     ld a,c
+        call map_line
+        call wipe
+        dec b
+        inc c
+        ld a,c
+        cp MAP_N
+        jr c,.f
+        ld a,SHIP_Z                     ; cross-section
         call section_at
         call rock
-        ld l,(SEC_Y/8&7)*32+RAD_COL+12
-        ld a,(scr_or)
-        or $51
-        ld h,a                          ; from its second line
-        ld iyl,5
-.s:     ld iyh,8
-        ld a,iyl
-        cp 5
-        jr nz,.sl
-        dec iyh
-.sl:    ld sp,hl
-        bit 7,b
-        jr nz,.sn
-        push ix
-        DUP 4
-        push de
-        EDUP
+        ld b,d                          ; IX = cells 10, 11
+        ld c,e
         push bc
-.sd:    inc h
-        dec iyh
-        jp nz,.sl
+        pop ix
+        ld iyh,e                        ; narrow: IY = 8, 9, BC = 2, 3, the rest of the rock like IX
+        ld iyl,0
+        ld c,e
+        ld b,0
+        ld de,0
+        ld (.sp),sp
+        ld a,(scr_or)
+        or $50
+        ld h,a
+        ld l,(SEC_Y/8&7)*32+RAD_COL+12
+        ld a,5
+.x:     ex af,af'                       ; an interrupt spoils the word below SP: cells 0, 1 at worst, which are drawn afterwards
+        ld a,iyh
+        or a
+        jr nz,.narrow
+        DUP 8
+        ld sp,hl
+        push ix
+        push de
+        push de
+        push de
+        push de
+        inc h
+        EDUP
+.xn:    ld a,h                          ; next row of cells
+        sub 8
+        ld h,a
+        ld a,l
+        add a,32
+        ld l,a
+        ex af,af'
+        dec a
+        jp nz,.x
+        jr .xe
+.narrow:
+        DUP 8
+        ld sp,hl
+        push ix
+        push iy
+        push de
+        push de
+        push bc
+        inc h
+        EDUP
+        jp .xn
+.xe:
+.sp EQU $+1
+        ld sp,0
+        ld a,(scr_or)
+        or $50
+        ld h,a
+        ld l,(SEC_Y/8&7)*32+RAD_COL
+        ld a,(rock_line.c0)
+        ld c,a
+        ld d,iyh
+        ld e,5
+.cr:    ld b,8
+.cl:    ld (hl),c
+        inc l
+        ld (hl),d
+        dec l
+        inc h
+        djnz .cl
         ld a,h
         sub 8
         ld h,a
         ld a,l
         add a,32
         ld l,a
-        dec iyl
-        jr nz,.s
-        ld a,(scr_or)                   ; floor: the last 3 lines
+        dec e
+        jr nz,.cr
+        ld a,(scr_or)                   ; the line above it
+        or $50
+        ld h,a
+        ld l,(SEC_Y/8&7)*32+RAD_COL
+        ld b,12
+.xl:    ld (hl),255
+        inc l
+        djnz .xl
+        ld a,(scr_or)                   ; floor
         or $55
         ld h,a
-        ld l,23*32-512+RAD_COL
-        ld sp,tile_sp
-        ld c,3
-        ld a,255
-.fl:    ld b,12
-.fc:    ld (hl),a
+        ld a,3
+.fl:    ld l,(SEC_FLOOR/8&7)*32+RAD_COL
+        ld b,12
+.fc:    ld (hl),255
         inc l
         djnz .fc
-        ld l,23*32-512+RAD_COL
         inc h
-        dec c
+        dec a
         jr nz,.fl
-        ld a,(scr_or)                   ; colours
-        or $59
+        ld a,(scr_or)                   ; colours: 10 cells with PUSH, then the 2 that an interrupt may have spoilt
+        or $58
         ld h,a
-        ld l,(MAP_Y/8-8)*32+RAD_COL+12
-        ld de,$0404
+        ld l,32
+        push hl
+        ld (.sp2),sp
         ld bc,32
-        ld a,11
+        ld de,$0404
+        ld a,RAD_ROWS
 .ar:    ld sp,hl
-        DUP 6
+        DUP 5
         push de
         EDUP
         add hl,bc
         dec a
         jr nz,.ar
-.sp EQU $+1
+.sp2 EQU $+1
         ld sp,0
-        jp marks
-.sn:    push bc
-        DUP 4
-        push de
-        EDUP
-        push bc
-        dec l
-        dec l
-        dec l
-        ld (hl),b
-        ld a,l
-        sub 7
-        ld l,a
-        ld (hl),b
-        add a,10
-        ld l,a
-        jp .sd
-
-.kind:                                  ; rock of the section that line IYH shows
-        ld a,iyh
-        rrca
-        rrca
-        rrca
-        rrca
-        and 15
-        push hl
-        ld hl,way
-        add a,l
-        ld l,a
-        jr nc,.kc
-        inc h
-.kc:    ld a,(hl)
         pop hl
-        and 3
-rock:                                   ; A = kind of section -> BC = left cells, IX = right ones, DE = 0 between. B bit 7: narrow
-        ld de,0
-        ld bc,$00E0
-        ld ix,$0700
-        ret z
-        ld c,$F8
-        ld ixh,$1F
+        ld l,RAD_COL
+        ld bc,31
+        ld a,RAD_ROWS
+.al:    ld (hl),e
+        inc l
+        ld (hl),e
+        add hl,bc
         dec a
-        ret nz
-        ld bc,$FFFF
-        ret
+        jr nz,.al
 
-marks:
-        ld a,3                          ; barriers, far to near
+        ld a,WAY_N-1                    ; barriers, far to near
 .b:     ld (.i),a
         ld e,a
         ld d,0
@@ -202,19 +206,13 @@ marks:
         ld hl,phase
         sub (hl)
         jr z,.nb
-        cp MAP_N-1
+        cp MAP_N-3
         jr nc,.nb                       ; too far, or behind
         ld c,a
         ld a,b
         and $1C                         ; number*4
         jr z,.nb
-        ld b,a
-        ld a,c
-        call level
-        ld a,MAP_BOT-1
-        sub c
-        ld c,a
-        ld l,b
+        ld l,a
         ld h,0
         add hl,hl
         ld de,BAR_BOX-8+4
@@ -224,9 +222,24 @@ marks:
         ld e,(hl)
         inc hl
         push hl
+        ld a,c
+        ld (.k),a
+        ld a,MAP_BOT-3
+        sub c
+        ld c,a
+        ld hl,0
+        ld (pat),hl
+        ld b,2
+        call block
+        ld a,(.k)
+        call level
         ld b,3
         call block
         pop hl
+.k EQU $+1
+        ld a,0
+        cp SEC_Z
+        jr nc,.nb
         ld c,(hl)
         inc hl
         ld b,(hl)
@@ -237,32 +250,36 @@ marks:
         dec a
         jp p,.b
 
-        ld ix,obj_tab                   ; pods
+        ld ix,far_tab                   ; pods
+        ld b,NFAR
+.fo:    push bc
+        ld a,(ix+0)
+        or a
+        ld a,(ix+3)
+        call nz,mark
+        ld de,8
+        add ix,de
+        pop bc
+        djnz .fo
+        ld ix,obj_tab
         ld b,NOBJ
 .o:     push bc
         ld a,(ix+0)
-        dec a
-        cp T_FLOOR
-        jr nc,.no                       ; empty, blast
+        or a
+        jr z,.no
         ld a,(ix+3)
-        srl a
-        srl a
-        ld c,a
-        sub 3
-        call level
-        ld a,MAP_BOT-2
-        sub c
-        ld c,a
-        ld a,$02
-        ld b,5
-        ld e,$F8
-        ld d,(ix+1)
-        ld l,(ix+2)
-        call both
-.no:    ld de,8
+        rrca
+        rrca
+        and 63
+        call mark
+.no:
+        ld de,8
         add ix,de
         pop bc
         djnz .o
+        ld a,(lost)
+        or a
+        ret nz
         ld a,8
         call level
         ld a,(shipx+1)
@@ -273,6 +290,67 @@ marks:
         ld a,$07
         ld b,3
         ld e,$FE
+        jr both
+
+no_radar:                               ; dark
+        ld bc,RAD_COL
+.r:     push bc
+        call cell_addr
+        ld b,12
+        xor a
+        call attr_run
+        pop bc
+        inc b
+        ld a,b
+        cp RAD_ROWS
+        jr c,.r
+        ret
+
+mark:                                   ; IX = pod, A = lines ahead
+        ld (.l),a
+        ld c,a
+        ld a,MAP_BOT-4
+        sub c
+        ld c,a
+        ld a,(ix+1)
+        ld d,a
+        add a,20
+        cp 41
+        jr c,.x                         ; on the floor
+        ld b,48                         ; on the wall
+        ld a,(ix+5)
+        cp S_NARROW
+        jr nz,.w
+        ld b,24
+.w:     bit 7,d
+        ld d,b
+        jr z,.x
+        xor a
+        sub b
+        ld d,a
+.x:     ld a,(ix+0)
+        cp T_BOOM
+        ld e,$F8
+        jr nz,.live
+        ld hl,0                         ; a blast: gone from the map
+        ld (pat),hl
+        ld b,7
+        jp blip
+.live:  inc c
+        inc c
+        ld a,1
+        ld (blip.trail),a
+.l EQU $+1
+        ld a,0
+        push af
+        sub 3
+        call level
+        pop af
+        ld b,5
+        ld l,(ix+2)
+        cp SEC_Z
+        ld a,$02
+        jp nc,blip
 
 both:                                   ; mark on the map (first line C) and in the cross-section (height L)
         push af
@@ -320,7 +398,20 @@ blip:                                   ; D = x, C = first line, B = lines, E = 
         rrca
         and 15
         ld d,a
-        ld e,2
+        ld hl,.trail
+        ld a,(hl)
+        or a
+        jr z,.nt
+        ld (hl),0
+        dec c                           ; the 2 lines above, on the map
+        ld a,c
+        call .none
+        dec c
+        ld a,c
+        call .none
+        inc c
+        inc c
+.nt:    ld e,2
 .col EQU $+1
         ld a,0
         call rad_attr
@@ -346,13 +437,29 @@ blip:                                   ; D = x, C = first line, B = lines, E = 
 .odd EQU $+1
         ld bc,0
 .e:     ld (hl),b                       ; replaces what is there: stands out from a barrier
+        ld a,d
+        cp 10                           ; do not touch the rock at the right edge
+        jr z,.edge
         inc l
         ld (hl),c
         dec l
+.edge:
         pop bc
         inc c
         djnz .p
         ret
+.none:  call rad_line
+        ld a,l
+        add a,d
+        ld l,a
+        ld (hl),0
+        ld a,d
+        cp 10
+        ret z
+        inc l
+        ld (hl),0
+        ret
+.trail: db 0
 .shift: and e
         ld l,a
         ld h,0
@@ -363,6 +470,79 @@ blip:                                   ; D = x, C = first line, B = lines, E = 
         jr nz,.sh
         ret
 
+map_line:                               ; line C of the map, B = sections*16 + views from here to it. Keeps BC
+        ld a,b
+        rrca
+        rrca
+        rrca
+        rrca
+        and 15
+        ld hl,way
+        add a,l
+        ld l,a
+        jr nc,.h
+        inc h
+.h:     ld a,(hl)
+        and 3
+        call rock
+
+rock_line:                              ; rock at both ends of line C: D outer right, E next to it, .c0 outer left. HL = its third cell
+        ld a,c                          ; the table starts at the view's first line
+        sub VROW*8
+        ld l,a
+        ld h,high SCRHI
+        ld a,(hl)
+        inc h
+        ld l,(hl)
+.or EQU $+1
+        or 0
+        ld h,a
+        ld a,l
+        add a,RAD_COL
+        ld l,a
+.c0 EQU $+1
+        ld (hl),0
+        inc l
+        ld (hl),e
+        inc l
+        ld (hl),e
+        add a,9
+        ld l,a
+        ld (hl),e
+        inc l
+        ld (hl),e
+        inc l
+        ld (hl),d
+        ret
+
+wipe:                                   ; the 6 cells between, after rock_line
+        ld a,l
+        sub 8
+        ld l,a
+        xor a
+        DUP 5
+        ld (hl),a
+        inc l
+        EDUP
+        ld (hl),a
+        ret
+
+rock:                                   ; A = kind of section -> D, E, rock_line.c0. The leftmost pixel stays black, next to the view
+        ld de,$0700
+        ld l,$70
+        or a
+        jr z,.s
+        dec a
+        jr z,.n
+        ld d,$1F
+        ld l,$7C
+        jr .s
+.n:     ld de,$FFFF
+        ld l,$7F
+.s:     ld a,l
+        ld (rock_line.c0),a
+        ret
+
 level:                                  ; A = distance in lines -> pattern and brightness. Keeps BC DE
         cp 3
         jr c,.on                        ; passing: 2, 1, 0
@@ -370,10 +550,10 @@ level:                                  ; A = distance in lines -> pattern and b
         cp 15
         jr c,.set
         dec h
-        cp 25
+        cp 35
         jr c,.set
         dec h
-        cp 35
+        cp 70
         jr c,.set
         dec h
 .set:   ld a,h

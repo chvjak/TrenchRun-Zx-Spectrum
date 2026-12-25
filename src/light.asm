@@ -181,12 +181,12 @@ light1: ld hl,.zbins                    ; list number = (x bin*3 + y bin)*6 + z 
         ld e,a
         ld d,0
 .l0:    ld a,d
-        cp 32
-        jr nc,.seg
+        cp VCOLS
+        jp nc,.seg
         add a,e
-        sub 33
+        sub VCOLS+1
         jr c,.fit
-        ld a,32
+        ld a,VCOLS
         sub d
         ld e,a
 .fit:   push hl
@@ -223,7 +223,7 @@ light1: ld hl,.zbins                    ; list number = (x bin*3 + y bin)*6 + z 
         or d
         ld ixl,a
         ld a,l
-        and 1
+        and 3
         add a,high MAPBUF
         ld ixh,a                        ; IX = map cell
         ld a,(pany)
@@ -358,9 +358,9 @@ rect:   ld a,(.r1)
         ld a,(.c2)
         or a
         ret m
-        cp 32
+        cp VCOLS
         jr c,.d
-        ld a,31
+        ld a,VCOLS-1
 .d:     sub d
         ret c
         inc a
@@ -394,6 +394,7 @@ L_AMBER EQU 6
 twins:     db 0
 light_n:   db 0
 light_tab: ds LIGHTS*4
-mask_buf EQU $5F00
-bar_runs EQU mask_buf+MASK_MAX          ; row, column, cells of the yellow parts
-        ASSERT MASK_MAX+RUN_MAX <= 256
+mask_buf EQU MAPBUF+CROWS*32            ; behind the cells of the view
+        ASSERT CROWS*32+MASK_MAX <= 768
+bar_runs EQU $BDC0                      ; row, column, cells of the yellow parts; behind the jump of the interrupt
+        ASSERT RUN_MAX <= 64

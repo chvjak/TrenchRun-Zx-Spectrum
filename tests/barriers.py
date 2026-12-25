@@ -10,7 +10,8 @@ def fly(b, x, y, pics=()):
     """past barrier b with the ship held at x, y -> hull lost"""
     m = zx.ZX('build/glasscut.sna'); m.press('SPACE'); m.until('play'); m.press(); s = m.sym; kind = 1 if b > 4 else 0; m.until('update'); lost = 0
     for k, w in enumerate((kind, kind | b << 2, kind, kind, kind)): m.poke(s['way'] + k, w)
-    m.poke('phase', 0); m.poke('vpair', 3 if kind else 0)
+    for a in [s['obj_tab'] + 8 * k for k in range(8)] + [s['far_tab'] + 8 * k for k in range(5)]: m.poke(a, 0)      # no pods: only the barrier may cost hull
+    m.poke('phase', 0); m.poke('map_new', 2); m.poke('vpair', 3 if kind else 0)
     for _ in range(28):
         m.poke('gap', 255); m.poke('hull', 8); m.poke(s['shipx'] + 1, x); m.poke(s['shipy'] + 1, y); m.until('update'); lost += 8 - m.pk('hull')
         if m.pk('bar_k') in pics and m.pk('bar_b') == b: shots.append(m.ram_pic())

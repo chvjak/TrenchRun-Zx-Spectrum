@@ -81,7 +81,7 @@ print_mid:                              ; HL = text, B = screen row: centred in 
         pop hl
         ld a,c                          ; length+1
         ld (.len),a
-        ld a,33
+        ld a,VCOLS+1
         sub c
         srl a
         dec a
@@ -118,7 +118,7 @@ draw_text:
         ld bc,(VROW+2)*256+$46
         jp print_mid
 .title: ld hl,txt_name                  ; double size, each letter pair in a laser colour
-        ld bc,(VROW+2)*256+8
+        ld bc,(VROW+2)*256+2
 .c:     ld a,(hl)
         inc hl
         or a
@@ -136,7 +136,7 @@ draw_text:
         ld hl,txt_fire
         jr z,.p
         ld hl,txt_keys
-.p:     ld bc,(VROW+11)*256+$47
+.p:     ld bc,(VROW+16)*256+$47
         jp print_mid
 
 big_char:                               ; A = ascii, B = row, C = col
@@ -228,61 +228,40 @@ hud_step:
         or a
         ret z
         dec (hl)
-        ld bc,14*256
+        ld bc,22*256+20
         call cell_addr
         ld hl,(score)
-        call num5
-        ld bc,18*256
-        call cell_addr
-        ld hl,(best)
-        call num5
-        ld bc,14*256+24
-        call cell_addr
-        ld a,(sector)
-        add a,'0'
-        call print_tall
-        ld a,'/'
-        call print_tall
-        ld a,'0'+SECTORS
-        call print_tall
-        ld bc,18*256+24
-        call cell_addr
-        ld hl,(kills)
-        call num3
-        ld bc,22*256                  ; hull: tall bars over two rows
+        call num4
+        ld bc,22*256+27                 ; hull: 8 bars, two a cell, two rows high
         call .bars
-        ld bc,23*256
-.bars:  push bc
-        call cell_addr
-        ld a,(hull)
-        ld c,a
-        ld b,HULL
-.b:     ld a,c
-        or a
-        ld a,0
-        jr z,.e
-        dec c
-        ld a,$7E
-.e:     push de
-        push bc
-        ld b,7
-        inc d
-.f:     ld (de),a
-        inc d
-        djnz .f
-        pop bc
-        pop de
-        inc e
-        djnz .b
-        pop bc
-        call cell_addr
+        ld bc,23*256+27
+.bars:  call cell_addr
         ld a,(hull)
         cp 3
         ld a,$42
         jr c,.r
         ld a,$45
-.r:     ld b,HULL
-        jp attr_run
+.r:     ld b,HULL/2
+        call attr_run
+        ld a,(hull)
+        ld c,a
+        ld b,HULL/2
+.b:     xor a
+        dec c
+        jp m,.e
+        ld a,$E0
+        dec c
+        jp m,.e
+        ld a,$EE
+.e:     push de
+        DUP 7
+        inc d
+        ld (de),a
+        EDUP
+        pop de
+        inc e
+        djnz .b
+        ret
 
 print_tall:                             ; like print_char, two rows high
         push hl
@@ -310,11 +289,9 @@ print_tall:                             ; like print_char, two rows high
         pop hl
         ret
 
-num5:   ld bc,-10000
+num4:   ld bc,-1000
         call digit
-        ld bc,-1000
-        call digit
-num3:   ld bc,-100
+        ld bc,-100
         call digit
         ld bc,-10
         call digit

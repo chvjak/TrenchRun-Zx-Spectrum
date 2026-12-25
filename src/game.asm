@@ -1,6 +1,8 @@
 ; Game rules. World: x -64..64 across, y 0 floor .. 96 rim, z in steps of 5 units. The ship flies at z = SHIP_Z.
 
 NOBJ EQU 8                              ; ring of 8-byte objects in order of depth: type, x, y, z, timer, section
+NFAR EQU 5
+FAR_D EQU 123                           ; lines of the map
 NSHOT EQU 4
 NBOLT EQU 3
 T_LEFT EQU 1                            ; pods 1..3
@@ -18,37 +20,59 @@ SECTOR_LEN EQU 22                       ; sections per sector
 FIRE_GAP EQU 5
 
 ; ---------------------------------------------------------------- flow
-title:  call new_game
-        ld a,1
+title:  ld a,1
         ld (demo),a
         call hud_all
-.l:     call flip
+        xor a
+.l:     ld (.n),a                       ; high above the surface, a loop of CRUISE pictures
+        call flip
         call read_keys
-        ld (.k),a
-        call random
-        ld hl,frames                    ; the ship shows what it can do
-        ld a,(hl)
-        and 64
-        ld a,1<<KEY_L
-        jr z,.a
-        ld a,1<<KEY_R
-.a:     bit 5,(hl)
-        jr z,.b
-        or 1<<KEY_UP
-        jr .c
-.b:     or 1<<KEY_DN
-.c:     bit 4,(hl)
-        jr z,.d
-        or 1<<KEY_FIRE
-.d:     ld (keys),a
-        call step
-.k EQU $+1
+        and 1<<KEY_FIRE
+        jr z,.w
+        xor a                           ; off the name goes, the dive starts at the end of the loop
+        ld (demo),a
+.w:     call random
+.n EQU $+1
         ld a,0
-        bit KEY_FIRE,a
-        jr z,.l
+        call fly
+        call no_radar
+        call hud_step
+        ld a,(.n)
+        inc a
+        and CRUISE-1
+        jr nz,.l
+        ld a,(demo)
+        or a
+        ld a,0
+        jr nz,.l
+        call new_game
+        ld a,CRUISE                     ; roll over and down into the canyon; the next picture would be view 1
+.d:     ld (.m),a
+        call flip
+.m EQU $+1
+        ld a,0
+        call fly
+        ld a,(.m)
+        cp CRUISE+16
+        jr nc,.map
+        xor a                           ; meanwhile the way ahead is made, 6 pictures at a time
+        call setbank
+        ld b,96/16
+        call run_in
+        ld a,7
+        call setbank
+.map:   ld a,(.m)
+        cp WAY_IN-2
+        call nc,radar                   ; the radar comes on, on both screens
+        call hud_step
+        ld a,(.m)
+        inc a
+        cp WAY_IN
+        jr c,.d
+        xor a
+        ld (passed),a
 
-play:   call new_game
-        call say_sector
+play:   call say_sector
         call hud_all
 .l:     call flip
         call read_keys
@@ -80,9 +104,54 @@ new_game:
         ld (eng_vol),a
         ld a,30
         ld (gap),a
-        jp new_canyon
+        ld hl,way
+        ld b,WAY_N
+.l:     ld (hl),S_WIDE
+        inc hl
+        djnz .l
+        xor a
+        ld (phase),a
+        ld (vpair),a
+        ld a,2
+        ld (map_new),a
+        ret
+
+fly:                                    ; picture A of the way in: tools/canyon.py, way_in
+        ld l,a
+        ld h,0
+        add hl,hl
+        add hl,hl
+        ld de,WAYTAB+3
+        add hl,de
+        ld a,(hl)                       ; roll + height*4
+        ld b,a
+        and 3
+        ld (roll),a
+        ld a,b
+        srl a
+        srl a
+        add a,FLY_Y
+        ld (ship_sy),a
+        ld a,VCOLS*4
+        ld (ship_sx),a
+        ld de,2*256+4                   ; its 20 x 19 cells are the middle of the canvas
+        ld (panx),de
+        dec hl
+        dec hl
+        dec hl
+        call window.page
+        xor a
+        call window.copy
+        call paint
+        call attrs
+        call ship_pos
+        call draw_ship
+        jp draw_text
 
 step:   call update
+        ld a,(full)
+        or a
+        jr nz,.blast
         call window
         call barrier_cells
         call paint
@@ -90,8 +159,10 @@ step:   call update
         call barrier_colour
         call lights
         call draw_all
-        call radar
+.map:   call radar
         jp hud_step
+.blast: call wreck
+        jr .map
 
 ; ---------------------------------------------------------------- one picture of game time
 update: xor a                           ; most of it lies in bank 0, src/logic.asm
@@ -101,109 +172,8 @@ update: xor a                           ; most of it lies in bank 0, src/logic.a
         jp setbank
 
 ; ---------------------------------------------------------------- the way ahead: a queue of sections
-new_canyon:
-        ld hl,way
-        ld b,WAY_N
-        ld a,S_WIDE
-.l:     ld (hl),a
-        inc hl
-        djnz .l
-        xor a
-        ld (phase),a
-        ld (vpair),a
-        ret
-WAY_N EQU 5
-bar_last: db 0
-advance:
-        ld hl,phase
-        inc (hl)
-        ld a,(hl)
-        cp VIEWS
-        ret c
-        ld (hl),0
-        ld hl,way+1
-        ld de,way
-        ld bc,WAY_N-1
-        ldir
-        dec de                          ; DE = the last but one: what may follow it?
-        ld a,(de)
-        ld (.last),a
-        and 3
-        ld b,a
-        call random
-        and 7
-        dec b
-        jr z,.narrow
-        dec b
-        jr z,.gallery
-        cp 3                            ; wide -> wide, narrow, gallery
-        ld c,S_WIDE
-        jr c,.set
-        cp 6
-        ld c,S_NARROW
-        jr c,.set
-        ld c,S_GALLERY
-        jr .set
-.narrow:
-        ld c,S_NARROW
-        jr .may
-.gallery:
-        ld c,S_WIDE
-.may:   cp 3                            ; else back to wide
-        jr c,.set
-        ld c,S_WIDE
-.last EQU $+1
-.set:   ld a,0                          ; a barrier only where the section before is of the same kind and has none
-        cp c
-        jr nz,.none
-        cp S_GALLERY
-        jr z,.none
-        ld a,(sector)
-        add a,4
-        ld b,a
-        call random
-        and 15
-        cp b
-        jr nc,.none
-        call random                     ; never the same kind twice running
-        and 1
-        ld hl,bar_last
-        inc a
-        add a,(hl)
-        ld (hl),a
-        and 3
-        bit 0,c
-        jr z,.wide
-        and 1                           ; narrow: 5, 6; wide: 1..4
-        add a,4
-.wide:  inc a
-        add a,a
-        add a,a
-        or c
-        ld c,a
-.none:  ld a,c
-        ld (way+WAY_N-1),a
-        call next_sector
-        ld hl,(way)
-        ld a,l
-        and 3
-        ld l,a
-        ld a,h
-        and 3
-        ld h,a                     ; number of the pair of sections to show
-        ld a,l
-        add a,a
-        add a,l
-        add a,h
-        ld e,a
-        ld d,0
-        ld hl,.pairs
-        add hl,de
-        ld a,(hl)
-        ld (vpair),a
-        ret
-.pairs: db 0,1,2, 4,3,0, 5              ; WW WN WG, NW NN -, GW
-
+WAY_N EQU 11                            ; the map shows 10 of them
+bar_last: db 0,0
 section_at:                             ; A = z (up to 191) -> A = kind of section there. Keeps the rest
         push hl
         push de
@@ -234,135 +204,6 @@ section_at:                             ; A = z (up to 191) -> A = kind of secti
         ret
 way:    ds WAY_N
 
-; ---------------------------------------------------------------- player's lasers: 5 bytes: on, x, y, z, light
-shoot:  ld hl,cool
-        ld a,(hl)
-        or a
-        jr z,.r
-        dec (hl)
-        ret
-.r:     ld a,(over)
-        or a
-        ret nz
-        ld a,(keys)
-        bit KEY_FIRE,a
-        ret z
-        ld hl,bolt_tab
-        ld de,5
-        ld b,NBOLT
-.f:     ld a,(hl)
-        or a
-        jr z,.go
-        add hl,de
-        djnz .f
-        ret
-.go:    ld (hl),1
-        inc hl
-        ld a,(shipx+1)
-        ld (hl),a
-        inc hl
-        ld a,(shipy+1)
-        ld (hl),a
-        inc hl
-        ld (hl),SHIP_Z
-        inc hl
-        ld (hl),L_CYAN
-        ld a,FIRE_GAP
-        ld (cool),a
-        ld a,1
-        jp play_sfx
-
-BOLT_V EQU 14
-bolts:  ld ix,bolt_tab
-        ld b,NBOLT
-.l:     push bc
-        ld a,(ix+0)
-        or a
-        jr z,.n
-        dec a
-        jr nz,.fly                      ; the first picture shows it at the muzzle
-        ld (ix+0),2
-        jr .lit
-.fly:   ld a,(ix+3)
-        add a,BOLT_V
-        ld (ix+3),a
-        cp VIEW_Z
-        jr c,.hit
-.off:   ld (ix+0),0
-        jr .n
-.hit:   ld a,(bar_b)                    ; a barrier stops it
-        or a
-        jr z,.free
-        ld a,(bar_k)
-        add a,a
-        add a,a
-        ld c,a
-        ld a,(ix+3)
-        sub c
-        cp BOLT_V+ZSPEED
-        jr nc,.free
-        ld d,(ix+1)
-        ld e,(ix+2)
-        call in_barrier
-        jr c,.off
-.free:  call bolt_hits
-        jr c,.off
-.lit:   ld a,(ix+3)
-        cp 82
-        jr nc,.n
-        ld c,a
-        ld d,(ix+1)
-        ld e,(ix+2)
-        ld a,(ix+4)
-        call add_light
-.n:     ld de,5
-        add ix,de
-        pop bc
-        djnz .l
-        ret
-
-bolt_hits:                              ; IX = bolt -> carry if it hit a pod
-        ld iy,obj_tab
-        ld b,NOBJ
-.l:     ld a,(iy+0)
-        dec a
-        cp T_FLOOR
-        jr nc,.n
-        ld a,(ix+3)                     ; within -4..+22 behind the pod: more than one picture's approach
-        sub (iy+3)
-        add a,4
-        cp 27
-        jr nc,.n
-        ld a,(ix+1)
-        sub (iy+1)
-        call absa
-        cp 25
-        jr nc,.n
-        ld a,(ix+2)
-        sub (iy+2)
-        call absa
-        cp 20
-        jr nc,.n
-        ld (iy+0),T_BOOM
-        ld (iy+4),0
-        ld hl,(score)
-        ld de,25
-        add hl,de
-        ld (score),hl
-        ld hl,(kills)
-        inc hl
-        ld (kills),hl
-        ld a,2
-        ld (dirty),a
-        call play_sfx
-        scf
-        ret
-.n:     ld de,8
-        add iy,de
-        dec b
-        jp nz,.l
-        or a
-        ret
 absa:    or a
         ret p
         neg
@@ -371,60 +212,9 @@ absa:    or a
 ; ---------------------------------------------------------------- pods, blasts: + kind of section it stands in
 SPAWN_Z EQU 156                         ; pods are on the radar before they are
 VIEW_Z EQU 124                          ; in sight
-objects:
-        ld ix,obj_tab
-        ld b,NOBJ
-.l:     push bc
-        ld a,(ix+0)
-        or a
-        jp z,.n
-        ld c,a
-        ld a,ZSPEED
-        ld b,a
-        ld a,(ix+3)
-        sub b
-        jr c,.gone
-        ld (ix+3),a
-        cp SHIP_Z-2
-        jr nc,.live
-.gone:  ld (ix+0),0
-        jr .n
-.live:  ld a,c
-        cp T_BOOM
-        jr z,.boom
-        ld a,(ix+3)
-        cp VIEW_Z
-        jr nc,.n
-        dec (ix+4)
-        jr nz,.n
-        ld a,(reload)
-        ld (ix+4),a
-        ld a,(ix+3)
-        cp 56
-        call nc,pod_fire
-        jr .n
-.boom:  inc (ix+4)
-        ld a,(ix+4)
-        cp 9
-        jr nc,.gone
-        cp 7
-        jr nc,.n
-        ld d,(ix+1)
-        ld e,(ix+2)
-        ld c,(ix+3)
-        ld a,L_AMBER
-        call add_light
-.n:     ld de,8
-        add ix,de
-        pop bc
-        dec b
-        jp nz,.l
-        ret
-
 next_sector:                            ; another section done
-        ld a,(demo)
-        ld hl,over
-        or (hl)
+        ld a,(over)
+        or a
         ret nz
         ld hl,passed
         inc (hl)
@@ -474,10 +264,8 @@ obj_at: add a,a                         ; A = number -> IX
         ret
 
 damage: ld b,a
-        ld a,(demo)
-        ld c,a
         ld a,(over)
-        or c
+        or a
         ret nz
         ld a,8
         ld (border),a
@@ -500,13 +288,6 @@ finish: ld a,1                          ; HL = text
         call show_msg
         ld a,255
         ld (msg_t),a
-        ld hl,(score)
-        ld de,(best)
-        or a
-        sbc hl,de
-        ret c
-        ld hl,(score)
-        ld (best),hl
         ret
 
 random: ld hl,(seed)                    ; 16-bit xorshift -> A
@@ -583,7 +364,7 @@ draw_all:
         djnz .b
         ld a,(lost)
         or a
-        jr nz,.wreck
+        jp nz,wreck
         ld a,(over)
         or a
         jr nz,.nosight
@@ -599,18 +380,6 @@ draw_all:
 .nosight:
         call ship_pos
         call draw_ship
-        jp draw_text
-.wreck: ld a,(over)
-        cp 14
-        jp nc,draw_text
-        srl a
-        srl a
-        cp 3
-        jr c,.w
-        ld a,2
-.w:     call ship_pos
-        ld c,8                          ; the largest of its size table
-        call blast
         jp draw_text
 ship_pos:
         ld hl,(ship_sx)
@@ -707,8 +476,8 @@ play_sfx:                               ; keeps HL, B
         ld (sfx_t),a
         ret
 
+map_new: db 0                           ; pictures still to draw the map in full
 seed:   dw $A55A
-best:   dw 250
 speed:  db 120                          ; pitch of the engine
 reload: db 40
 game_vars:
@@ -725,7 +494,7 @@ gap:    db 0
 head:   db 0
 passed: db 0
 sector: db 0
-hull:   db 0
+hull:   db HULL
 over:   db 0
 lost:   db 0
 demo:   db 0
@@ -737,4 +506,5 @@ msg_ptr: dw 0
 obj_tab:  ds NOBJ*8
 shot_tab: ds NSHOT*10
 bolt_tab: ds NBOLT*5
+far_tab:  ds NFAR*8
 game_vars_end:

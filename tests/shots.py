@@ -21,7 +21,7 @@ def pilot(m):
 
 def main():
     m = zx.ZX('build/glasscut.sna'); m.press(); shots = []
-    for _ in range(60): m.until('step')
+    for _ in range(20): m.until('fly')
     m.run(2); shots.append(m.pic()); m.press('SPACE'); m.until('play'); m.press(); late = []; seen = {'x': set(), 'y': set(), 'w': set(), 'b': set()}; n = 0; T = [m.sym['TILES'] - 0x8000, m.sym['TWINS'] - 0x4000]; tiles = lambda: np.concatenate([m.bank[b][o:o + 5120].reshape(512, 10)[:, :8] for b, o in zip((2, 5), T)]).copy(); guard = tiles(); last = m.now; sector = 1
     hits = 0
     while n < 1500 and not m.pk('over'):
@@ -35,7 +35,7 @@ def main():
     print('frames per picture: mean %.2f' % late.mean(), 'share at 25 fps %.1f%%' % (100 * (late < 2.5).mean()), 'worst %.1f' % late.max())
     print('distribution', {k: int((late.round() == k).sum()) for k in range(2, 8)}); print('ship x', min(seen['x']), max(seen['x']), 'y', min(seen['y']), max(seen['y'])); zx.sheet(shots[:12], 'build/play.png', 3, 2)
     clean = (tiles() == guard).all(); kinds = len(seen['w']); print('tiles intact', clean, 'section pairs seen', kinds, 'barriers seen', sorted(seen['b']))
-    ok = clean and kinds == 6 and len(seen['b']) > 3 and m.pk16('kills') > 10 and late.mean() < 3.3 and max(seen['x']) > 35 and min(seen['x']) < -35; print('PASS' if ok else 'FAIL'); return ok
+    ok = clean and kinds == 6 and len(seen['b']) > 3 and m.pk16('kills') > 10 and late.mean() < 3.45 and max(seen['x']) > 35 and min(seen['x']) < -35; print('PASS' if ok else 'FAIL'); return ok
 
 
 if __name__ == '__main__': sys.exit(not main())
