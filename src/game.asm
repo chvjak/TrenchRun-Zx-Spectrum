@@ -445,19 +445,31 @@ draw_obj:                               ; IX. Hidden while a narrow section lies
         call pick
         ld a,$47
         jp draw_spr
-.boom:  ld a,(ix+4)
-        dec a
-        jr nz,.b
-        inc a
-.b:     dec a
+.boom:  ld a,(ix+4)                     ; age 1..8 -> flash, fire, fire, embers, smoke; C = size*8
         srl a
-        cp 3
-        jr c,blast
-        ld a,2
-blast:  ld hl,T_BURST                   ; A = stage 0..2, C = size*8
-        call pick
-        ld a,$46
+        ld b,a
+        rrca                            ; 32 bytes per picture; the three largest sizes share one
+        rrca
+        rrca
+        ld e,a
+        ld a,c
+        sub 16
+        jr nc,.big
+        xor a
+.big:   add a,e
+        ld e,a
+        ld d,0
+        ld hl,T_BURST
+        add hl,de
+        ld a,b
+        add a,low .hue
+        ld e,a
+        adc a,high .hue
+        sub e
+        ld d,a
+        ld a,(de)
         jp draw_spr
+.hue:   db $47,$46,$46,$42,$07
 pick:   add a,a                         ; 64 bytes per kind, 8 per size
         add a,a
         add a,a

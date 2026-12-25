@@ -1,6 +1,7 @@
 """Tables, sprites, font, score and first screen of GLASSCUT. Everything is computed here; no art files."""
 import numpy as np
 from PIL import Image, ImageDraw
+import boom
 FLY_Y = 21                        # added to the heights in flight()
 VROW, VH, VCOLS = 2, 152, 20      # view: first cell row, pixel height, cells across
 F, ZU = 100, 5                             # focal length px; world units per z step
@@ -112,16 +113,7 @@ def pod(kind):
 POD = [(40, 34), (32, 27), (24, 20), (16, 14), (10, 9), (6, 5)]
 
 
-def burst(k):
-    a = Art(40, 34); rng = np.random.default_rng(k + 3); n = 11; r = (9, 16, 16)[k]
-    pt = [(20 + np.cos(q) * rr * 1.15, 17 + np.sin(q) * rr) for j in range(n * 2) for q, rr in [(j * np.pi / n + rng.random() * .2, r * (1 if j % 2 else .5 + .2 * rng.random()))]]
-    if k < 2: a.p(pt)
-    if k == 1: a.o(20, 17, 6, 0, .3); a.o(20, 17, 3)
-    if k == 2:
-        for x, y in pt[1::2]: a.p([(x - 2, y - 2), (x + 3, y), (x - 1, y + 3)])
-    return a
-
-
+BURST = [(24, 18), (16, 12), (12, 9), (8, 8)]                # a blast is about as large as its pod
 ORB = [16, 11, 7, 4]
 
 
@@ -154,8 +146,8 @@ def sprites():
                 M = np.zeros((40, 56), bool); M[y * 2:y * 2 + 26, s * 2:s * 2 + 48] = m & i; c = M.reshape(5, 8, 7, 8).sum((1, 3)); col += [int(''.join('01'[v] for v in q), 2) << 1 for q in (c > 13).astype(int)]
     for t in range(3):
         for k, (w, h) in enumerate(POD): m, i = pod(t).get(w, h); o.update({f'POD{t}_{k}_{s}': pack(m, i, s * 2) for s in (0, 2)})
-    for b in range(3):
-        for k, (w, h) in enumerate(POD[1:4]): m, i = burst(b).get(w, h); o.update({f'BURST{b}_{k}_{s}': pack(m, i, s * 2) for s in (0,)})
+    for b in range(boom.SMALL):
+        for k, (w, h) in enumerate(BURST): o[f'BURST{b}_{k}_0'] = pack(*boom.small(b, w, h), 0)
     for k, w in enumerate(ORB): m, i = orb().get(w, w); o.update({f'ORB{k}_{s}': pack(m, i, s * 2) for s in range(4)})
     m, i = sight(); o.update({f'SIGHT{s}': pack(m, i, s * 2) for s in range(4)})
     o['SHIPCOL'] = bytes(col); return o

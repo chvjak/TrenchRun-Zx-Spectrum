@@ -106,6 +106,25 @@ def pack():
     assert all((no[i] > 0).all() for i in FULL); return b''.join(o[:MASKED - 1]), b''.join(o[MASKED - 1:]), q
 
 
+SMALL = 5                                           # pictures of a pod's end: flash, fire, fire, embers, smoke
+
+
+def small(k, w, h):
+    """a pod's end, the same gas in w x h pixels of one colour -> what covers, ink"""
+    S = 6; t = (.0, .16, .36, .62, .9)[k]; grow = (.5, .78, 1., 1.05, 1.05)[k]; y, x, z = np.mgrid[0:h * S, 0:w * S, 0:24].astype(np.float32); x = ((x + .5) / S / w * 2 - 1) * 1.04; y = (1 - (y + .5) / S / h * 2) * 1.04; z = (z - 11.5) / 11; rng = np.random.default_rng(4); D = 1 - np.sqrt(x * x + y * y + z * z) / (.62 * grow); X, Y = x[..., 0], y[..., 0]
+    for j in range(9):                                                              # puffs all round, so that it stays a ball
+        q = j * 2 * np.pi / 9 + rng.uniform(-.2, .2); d = rng.uniform(.5, .66) * grow; r = rng.uniform(.26, .42) * grow; D = np.maximum(D, 1 - np.sqrt((x - np.cos(q) * d) ** 2 + (y - np.sin(q) * d) ** 2 + (z - rng.uniform(0, .4)) ** 2) / r)
+    p = np.stack([x, y, z], -1); n = fbm(p * 3.4 + [9, 9 - t, 9], 1, 3); m = fbm(p * 3 + [3, 5, 8 + t], 9, 2)
+    dens = np.clip((D + (n - .5) * 1.1 - max(0, t - .3) * 2.6 * (m - .25)) * 5, 0, 1); T = np.clip((1.5 - 1.1 * t) * (.4 + 2.6 * (n - .5) + .45 * np.clip(D, 0, 1)), 0, 1); a = 1 - np.exp(-dens * .7)
+    left = np.cumprod(1 - a, 2); left = np.concatenate([np.ones_like(left[..., :1]), left[..., :-1]], 2); q = (left * a * T).sum(2); cover = 1 - np.prod(1 - a, 2); R, A = np.hypot(X, Y), np.arctan2(Y, X)
+    if k == 0: cover = q = (R < .3 + .62 * np.abs(np.cos(A * 4 + .5)) ** 5 * (.75 + .25 * np.cos(A * 2))).astype(float)      # flash
+    f = lambda v: v.reshape(h, S, w, S).mean((1, 3)); q, cover = f(q), f(cover); on = cover > .45; lo, hi = np.percentile(q[on], (12, 70)); u = np.clip((q - lo) / (hi - lo + 1e-6), 0, 1) * (1, 1.1, 1., .85, .6)[k]
+    ink = on & ((u > .1 + .8 * np.tile(BAYER, (h // 4 + 1, w // 4 + 1))[:h, :w]) if k else on)
+    for j in range(7 if k in (2, 3) and w > 8 else 0):                              # sparks
+        q = j * 2 * np.pi / 7 + .3; d = rng.uniform(.74, .95) + .06 * (k - 2); r, c = int((1 - np.sin(q) * d) * h / 2), int((1 + np.cos(q) * d) * w / 2); ink[min(max(r, 0), h - 1), min(max(c, 0), w - 2):][:2] = 1
+    e = np.pad(ink, 1); return on | ink | e[2:, 1:-1] | e[:-2, 1:-1] | e[1:-1, 2:] | e[1:-1, :-2], ink            # a dark rim
+
+
 if __name__ == '__main__':
     from PIL import Image
     R = pictures()[:KEEP]; no, o = book(R); o = [None] + o; z = []; at = {0: (0, .8), **{a: (p, k) for a, p, k in PAIRS}}

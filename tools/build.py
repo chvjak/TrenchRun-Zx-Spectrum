@@ -39,7 +39,7 @@ def generate():
     p = 'T_SHIP:\n' + ref(lambda n, s: at[f'SHIP{n}_{s}'], 0, 1, 2) + 'T_POD:\n'
     for k in range(3): p += ref(lambda n, s: at[f'POD{k}_{n}_{s & 2}'], *range(6)) + '        ds 16\n'
     p += 'T_BURST:\n'
-    for k in range(3): p += ref(lambda n, s: at[f'BURST{k}_{min(max(n - 1, 0), 2)}_0'], *range(6)) + '        ds 16\n'
+    for k in range(boom.SMALL): p += ref(lambda n, s: at[f'BURST{k}_{n}_0'], *range(4))
     p += 'T_ORB:\n' + ref(lambda n, s: at[f'ORB{n}_{s}'], 0, 1, 2, 3) + 'T_SIGHT:\n' + ref(lambda n, s: at[f'SIGHT{s}'], 0) + f"SHIPCOL EQU {at['SHIPCOL']}\n"
     p += 'BAR_BOX:                                ; what may not touch it (x0 x1 y0 y1, margins included), then its place on the radar\n'
     for k, x0, x1, y0, y1 in canyon.BARS:
