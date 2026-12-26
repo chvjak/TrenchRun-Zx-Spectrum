@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trench Run · ZX Spectrum +3</title>
+<meta name="description" content="Play Trench Run from a bootable ZX Spectrum +3 disk. Dive into four sectors, dodge the guns and destroy the reactor vent.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<header>
+  <div><h1><img src="wordmark.png" alt="Trench Run" width="244" height="16"></h1>
+  <p>ZX Spectrum +3 &nbsp; / &nbsp; 128K</p></div>
+  <div class="stripes" aria-hidden="true"></div>
+</header>
+<div class="console">
+  <div class="machine" id="machine">
+    <div class="bezel"><div id="tube"><canvas id="screen" width="272" height="204" tabindex="0" aria-label="Trench Run. Press Space to start or skip the film."></canvas></div></div>
+    <div class="touch">
+      <div class="pad">
+        <button data-key="Q" aria-label="Climb">▲</button>
+        <button data-key="O" aria-label="Left">◀</button>
+        <button data-key="P" aria-label="Right">▶</button>
+        <button data-key="A" aria-label="Dive">▼</button>
+      </div>
+      <button class="fire" data-key="Space">Fire</button>
+    </div>
+    <div class="strip">
+      <span id="status" role="status">Loading disk…</span>
+      <div class="actions">
+        <button id="sound" aria-pressed="false">Sound off</button>
+        <button id="pause">Pause</button>
+        <button id="full">Fullscreen</button>
+        <button id="restart">Restart</button>
+      </div>
+    </div>
+  </div>
+  <aside>
+    <fieldset><legend>Display</legend>
+      <label><input type="radio" name="view" value="sharp" checked> Sharp</label>
+      <label><input type="radio" name="view" value="lines"> Scanlines</label>
+      <label><input type="radio" name="view" value="crt"> CRT glow</label>
+    </fieldset>
+    <label class="disk"><input type="checkbox" id="fast" checked> Fast disk</label>
+    <h2>Downloads</h2>
+    <a class="download" href="trench-run.dsk" download>↓ &nbsp; +3 disk <b>DSK</b></a>
+    <p>Opening and game</p>
+    <a class="download" href="trench-run.tap" download>↓ &nbsp; 128K tape <b>TAP</b></a>
+    <p>Game only</p>
+    <a href="https://github.com/chvjak/TrenchRun-Zx-Spectrum/releases/latest">Release notes ↗</a>
+  </aside>
+</div>
+<section>
+  <h2>Flight controls</h2>
+  <div class="keys">
+    <div><kbd>O</kbd> <kbd>P</kbd> <span>Bank left / right</span></div>
+    <div><kbd>Q</kbd> <kbd>A</kbd> <span>Climb / dive</span></div>
+    <div><kbd>Space</kbd> <span>Skip film, start or fire</span></div>
+  </div>
+  <p>Arrow keys also steer. Hold a turn to lead your shots. Hold fire for continuous bursts.</p>
+</section>
+<section>
+  <h2>Final approach</h2>
+  <p>Survive four sectors. When the vent warning sounds, centre over the rail, dive to deck height and fire at close range. Each sector repairs one hull segment.</p>
+</section>
+<footer>
+  <a href="https://github.com/chvjak/TrenchRun-Zx-Spectrum">Source on GitHub ↗</a>
+  <span>Emulator &nbsp; <a href="https://github.com/Dotneteer/kliveide">Klive IDE</a> + <a href="https://fuse-emulator.sourceforge.net/">Fuse</a>
+  · <a href="https://github.com/chvjak/TrenchRun-Zx-Spectrum/tree/main/site/emulator">Source and licences</a> · +3 ROMs © Amstrad</span>
+</footer>
+</main>
+<script type="module" src="main.mjs"></script>
+</body>
+</html>
