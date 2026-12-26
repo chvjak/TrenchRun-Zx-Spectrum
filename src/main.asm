@@ -1,8 +1,10 @@
-; GLASSCUT 128 - memory map, start-up, interrupt, input. How it works: docs/ARCHITECTURE.md
+; TRENCH RUN 128 - memory map, start-up, interrupt, input. How it works: docs/ARCHITECTURE.md
         DEVICE ZXSPECTRUM128
         INCLUDE "../gen/const.inc"
-TADR EQU $5B00
-STEP_T EQU 3                            ; frames per picture
+        DEFINE STREAM_PAGES
+CACHE5 EQU $5B00
+CACHE7 EQU TWINS+4096
+STEP_T EQU 2                            ; frames per picture
         ORG $8000
         jp start
         INCLUDE "math.asm"
@@ -11,8 +13,9 @@ STEP_T EQU 3                            ; frames per picture
         INCLUDE "barrier.asm"
         INCLUDE "sprite.asm"
         INCLUDE "game.asm"
+        INCLUDE "target.asm"
+        INCLUDE "sky.asm"
         INCLUDE "hud.asm"
-        INCLUDE "radar.asm"
         INCLUDE "music.asm"
         INCLUDE "../gen/music.inc"
         INCLUDE "../gen/ptrs.inc"
@@ -77,7 +80,6 @@ keys:   db 0
 has_joy: db 0
 code_end:
         DISPLAY "code end ",/H,$
-FONT:   INCBIN "../gen/font.bin"
         ALIGN 256
 TABLES: INCBIN "../gen/tables.bin"
 MAPBUF:                                 ; cells of the picture being drawn; start-up code before the first one
@@ -102,26 +104,18 @@ start:  di
         jr nz,.nojoy
         dec a
 .nojoy: ld (has_joy),a
-        ld hl,TILES                     ; addresses of all tiles, in the old system variables: per library low bytes, high bytes
-        ld de,TADR
-.adr:   ld a,l
-        ld (de),a
-        inc d
-        ld a,h
-        ld (de),a
-        dec d
-        ld bc,10
-        add hl,bc
-        inc e
-        jr nz,.adr
-        inc d
-        inc d
-        ld a,d
-        cp high TADR+4
-        jr nz,.adr
-        ld hl,high_code                 ; the page behind them
+        ld hl,high_code
         ld de,full
         ld bc,wreck_end-full
+        ldir
+        ld hl,CACHE5
+        ld de,CACHE5+1
+        ld bc,VCOLS*CROWS-1
+        ld (hl),255
+        ldir
+        ld hl,CACHE5
+        ld de,CACHE7
+        ld bc,VCOLS*CROWS
         ldir
         ld hl,$4000                     ; both screens start with the same frame
         ld de,$C000
@@ -133,17 +127,16 @@ high_code:
         INCLUDE "wreck.asm"
         ds 768-($-MAPBUF)
         DISPLAY "tables end ",/H,$
-        ds 2                            ; every tile: 8 bytes, then 2 spare ones that guard the next
 TILES:  INCBIN "../gen/tiles.bin"
-BIN2:   INCBIN "../gen/bin2.bin"
+BIN2:   IF BIN2_SIZE
+        INCBIN "../gen/bin2.bin"
+        ENDIF
         DISPLAY "bank 2 end ",/H,$
         ASSERT $ <= $BD00
         ORG $BD00
         ds 32
 isr_stack:
-        ds 32                           ; for calls while tiles are painted
-tile_sp:
-        ds $BB-64
+        ds $BB-32                       ; main stack
 stack_top:
         ORG $BDBD
         jp isr
@@ -152,7 +145,8 @@ stack_top:
 RECIP:  INCBIN "../gen/recip.bin"        ; 65536/n, n < 100: low bytes, high bytes
 txt_keys:   db "OPQA  FIRE SPACE",0
 txt_over:   db "HULL LOST",0
-txt_won:    db "CANYON CLEARED",0
+txt_won:    db "CORE BREACHED",0
+txt_miss:   db "VENT MISSED",0
         ASSERT $ <= $C000
         ORG $4000
         INCBIN "../gen/screen.bin"
@@ -175,6 +169,10 @@ txt_won:    db "CANYON CLEARED",0
         PAGE 6
         ORG $C000
         INCBIN "../gen/view6.bin"
+        INCLUDE "instruments.asm"
+LOGO:   INCBIN "../gen/logo.bin"
+        DISPLAY "bank 6 end ",/H,$
+        ASSERT $ > $C000
         PAGE 0
         ORG $C000
         INCBIN "../gen/view0.bin"
@@ -184,5 +182,9 @@ txt_won:    db "CANYON CLEARED",0
         PAGE 7
         ORG $DB00
         INCBIN "../gen/bin7.bin"
+        INCLUDE "../gen/level.inc"
+FONT:   INCBIN "../gen/font0.bin"        ; text is drawn with bank 7 paged in
+        DISPLAY "bank 7 end ",/H,$
+        ASSERT $ > $DB00
         PAGE 0
         SAVESNA "../build/glasscut.sna",start

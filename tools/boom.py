@@ -2,10 +2,10 @@
 pictures of up to W x H cells, one byte a cell: a number in a book of ready-made cells of two colours, some of them with a mask."""
 import hashlib, multiprocessing, os
 import numpy as np
-W, H, N = 20, 19, 16                                # the whole view
+W, H, N = 32, 23, 16                                # the whole view
 SIZE = {0: (12, 11), 1: (16, 15)}                   # the first ones are smaller and stay at the ship
 FULL = range(3, 9)                                  # nothing of the canyon shows through: it need not be drawn
-MASKED, BOOK = 72, 256                              # entries 1..MASKED-1 have a mask; 0 = nothing there
+MASKED, BOOK = 72, 240                              # entries 1..MASKED-1 have a mask; 0 = nothing there
 BAYER = (np.array([[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]]) + .5) / 16
 
 
@@ -29,7 +29,7 @@ def glow(T):
 
 def picture(i):
     """-> colour (lines, pixels, 3) premultiplied, cover 0..1"""
-    U = 82.; t = i / (N - 1); w, h = W * 8, H * 8; grow = 1 - np.exp(-5.2 * (t + .035)); y, x, z = np.mgrid[0:h, 0:w, 0:48].astype(np.float32); x = (x - w / 2 + .5) / U; y = (h / 2 - y - .5) / U - .1 * t; z = (z - 23.5) / 22
+    U = 103.; t = i / (N - 1); w, h = W * 8, H * 8; grow = 1 - np.exp(-5.2 * (t + .035)); y, x, z = np.mgrid[0:h, 0:w, 0:48].astype(np.float32); x = (x - w / 2 + .5) / U * (1 if i < 3 else 19 / 24); y = (h / 2 - y - .5) / U - .1 * t; z = (z - 23.5) / 22
     rng = np.random.default_rng(5); D = -np.ones(x.shape, np.float32); fade = np.clip((t - .55) / .45, 0, 1); size = .3 + .85 * grow
     for k in range(17):                                                             # puffs thrown outwards
         d = rng.normal(size=3); d *= (0 if k == 0 else rng.uniform(.45, .95)) / np.linalg.norm(d); r = rng.uniform(.34, .52) * size; c = d * grow; D = np.maximum(D, 1 - np.sqrt((x - c[0]) ** 2 + (y - c[1]) ** 2 + (z - c[2]) ** 2) / r)
@@ -90,19 +90,20 @@ def pictures():
     f = f'build/cache/boom-{hashlib.md5(open(__file__).read().split("PAIRS =")[0].encode()).hexdigest()[:12]}.npy'
     if os.path.exists(f): return np.load(f)
     os.makedirs('build/cache', exist_ok=True)
-    with multiprocessing.Pool(max(1, min(7, (os.cpu_count() or 2) - 2))) as pool: r = np.array(pool.map(picture, range(N), 1))
+    with multiprocessing.Pool(max(1, min(4, (os.cpu_count() or 2) - 2))) as pool: r = np.array(pool.map(picture, range(N), 1))
     for g in os.listdir('build/cache'):
         if g.startswith('boom-'): os.remove('build/cache/' + g)
     np.save(f, r); return r
 
 
-KEEP = 15                                           # the last wisps are not worth the room
+KEEP = 14                                           # the last wisps are not worth the room
 
 
-def pack():
-    """-> book with masks, book without, pictures: db columns, rows, numbers"""
+def pack(rows=H):
+    """-> book with masks, book without, pictures: db columns, rows, numbers; 0 is followed by how many cells are empty, row by row"""
+    import tiles
     no, o = book(pictures()[:KEEP]); q = []
-    for i, m in enumerate(no): w, h = SIZE.get(i, (W, H)); q.append(bytes((w, h)) + m[(H - h) // 2:(H - h) // 2 + h, (W - w) // 2:(W - w) // 2 + w].tobytes())
+    for i, m in enumerate(no): w, h = SIZE.get(i, (W, rows)); q.append(bytes((w, h)) + b''.join(tiles.short(l) for l in m[(H - h) // 2:(H - h) // 2 + h, (W - w) // 2:(W - w) // 2 + w]))
     assert all((no[i] > 0).all() for i in FULL); return b''.join(o[:MASKED - 1]), b''.join(o[MASKED - 1:]), q
 
 

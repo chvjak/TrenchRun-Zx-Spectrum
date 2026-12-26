@@ -66,38 +66,6 @@ sproj:                                  ; A = signed distance, E = z -> HL = sig
         inc h
         ret
 
-div8:                                   ; DE = A*256/C, C < 100, through 1/C
-        ld hl,RECIP
-        ld b,0
-        add hl,bc
-        ld e,(hl)
-        ld c,100
-        add hl,bc
-        push af
-        push hl
-        call mul8
-        pop de
-        pop af
-        push hl
-        ld h,d
-        ld l,e
-        ld e,(hl)
-        call mul8
-        pop de
-        ld e,d
-        ld d,0
-        add hl,de
-        ex de,hl
-        ret
-
-negde:  xor a
-        sub e
-        ld e,a
-        sbc a,a
-        sub d
-        ld d,a
-        ret
-
 shr3:   sra h                           ; HL/8 -> A = L
         rr l
         sra h

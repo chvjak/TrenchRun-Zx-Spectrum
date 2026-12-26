@@ -1,15 +1,20 @@
-; The canyon, bx3d style: a pre-rendered view is one tile number per cell of a 28 x 24 canvas (tools/canyon.py, tools/tiles.py).
+; The canyon, bx3d style: a pre-rendered view is one tile number per cell of a 36 x 27 canvas (tools/canyon.py, tools/tiles.py).
 ; The screen shows a window of it that follows the ship. A tile number also gives the colour and the twin tile a laser lights up.
-; Tiles are read with POP, interrupts on: two spare bytes lie in front of every tile and the interrupt repairs what it overwrites (see isr).
+; Each screen remembers its background tile IDs. Foreground drawing marks affected cells stale.
 
 CROWS EQU VH/8
 
+seven:  ld a,7                          ; the usual bank
 setbank:                                ; A = bank at $C000, keeps the shown screen; trashes BC
+        ld (.bank),a
+        ld bc,$7FFD
+        di                              ; the ISR can change .shown
 .shown EQU $+1
         or $10
-        ld bc,$7FFD
+        ei
         out (c),a
         ret
+.bank:  db 7
 
 window:                                 ; the visible cells of view (vpair),(phase) -> MAPBUF, VCOLS in rows of 32
         ld a,(vpair)
@@ -19,28 +24,64 @@ window:                                 ; the visible cells of view (vpair),(pha
         add a,a
         ld hl,phase
         add a,(hl)
-        ld c,a
         call .entry
+        bit 7,(hl)
+        jp z,.full
+        push hl                         ; patch the matching straight loop
         ld a,(hl)
-        rlca
-        jr nc,.full
-        push hl                         ; stored as what differs from the plain pair with the same section in front: WW or NN
+        and $70
+        ld c,a
         ld a,(phase)
-        bit 6,c
-        jr z,.ww
-        add a,3*VIEWS
-.ww:    call .entry
+        and VIEWS/2-1
+        or c
+        call .entry
         call .full
         pop hl
         call .page
+        ; Common interior of all 25 camera positions. Each offset is
+        ; relative to the overscan origin, with a stride of 32 cells.
         ld a,(pany)
+        rrca
+        rrca
+        rrca
+        ld de,panx
+        ld b,a
+        ld a,(de)
+        add a,b
+        neg
+        ld c,a
+        sbc a,a
+        add a,high MAPBUF
+        ld b,a
+        ld (.origin),bc
+.patch: ld a,(hl)
+        inc hl
+        or a
+        jr z,.edges
+        dec a
+        ld (.entrypoint),a
+        ld e,(hl)
+        inc hl
+        ld d,(hl)
+        inc hl
+        ex de,hl
+.origin EQU $+1
+        ld bc,0
+        add hl,bc
+        ex de,hl
+.entrypoint EQU $+1
+        jr .span
+.span:  DUP VCOLS
+        ldi
+        EDUP
+        jr .patch
+.edges: ld a,(pany)
         neg
         add a,(hl)
         inc hl
         ld c,a
         call spans
-        ld a,7
-        jp setbank
+        jp seven
 .entry: ld e,a                          ; A = view -> HL = its entry. Keeps BC
         ld d,0
         ld hl,VIEWTAB
@@ -57,8 +98,8 @@ window:                                 ; the visible cells of view (vpair),(pha
         ex de,hl
         jp setbank
 .full:  call .page
-        ld a,(pany)                     ; *28
-        ASSERT COLS = 28
+        ld a,(pany)                     ; *36
+        ASSERT COLS = 36
         push hl
         add a,a
         add a,a
@@ -69,30 +110,42 @@ window:                                 ; the visible cells of view (vpair),(pha
         add hl,hl
         add hl,hl
         add hl,hl
-        sbc hl,de
+        add hl,de
         ld a,(panx)
         ld e,a
         add hl,de
         pop de
         add hl,de
-        ld a,COLS-VCOLS
-.copy:  ld (.skip),a                    ; HL = first cell, A = cells between two rows
-        ld de,MAPBUF
+        jr .copy
+.short: ld de,MAPBUF                   ; full-width approach, 0/count for black, 0/0 ends
+.sh:    ld a,(hl)
+        inc hl
+        or a
+        jr z,.run
+        ld (de),a
+        inc de
+        jr .sh
+.run:   ld a,(hl)
+        inc hl
+        or a
+        jp z,seven
+        ld b,a
+        xor a
+.zero:  ld (de),a
+        inc de
+        djnz .zero
+        jr .sh
+.copy:  ld de,MAPBUF
         ld a,CROWS
 .r:     DUP VCOLS
         ldi
         EDUP
-.skip EQU $+1
-        ld bc,0
+        ld bc,COLS-VCOLS
         add hl,bc
-        ex de,hl
-        ld c,32-VCOLS
-        add hl,bc
-        ex de,hl
+        ASSERT VCOLS = 32
         dec a
         jp nz,.r
-        ld a,7
-        jp setbank
+        jp seven
 
 upper:                                  ; -> A = window rows that use the upper library
         ld a,(pany)
@@ -101,109 +154,205 @@ upper:                                  ; -> A = window rows that use the upper 
         sub b
         ret
 
-paint:  call upper
+paint:  ld a,(scr_or)
+        or a
+        ld hl,CACHE5
+        ld de,split5
+        jr z,.page
+        ld hl,CACHE7
+        ld de,split7
+.page:  ld a,h
+        ld (cache_page),a
+        ld a,(scr_or)
+        or $58
+        neg
+        add a,h
+        ld (stale_cell.delta),a
+        push hl
+        call upper
         ld (.left),a
-        ld (.sp),sp
-        ld sp,tile_sp
-        exx
+        ld b,a
+        ld a,(de)
+        ld c,a
+        ld a,b
+        ld (de),a
+        sub c                           ; rows switching between upper and lower libraries
+        jr z,.ready
+        jr nc,.invalidate
+        neg
+        ld c,b
+.invalidate:
+        ld b,a
+        call stale_rows
+.ready: pop hl
         ld bc,MAPBUF
-        ld d,high TADR
-        ld h,d
         exx
-        xor a
-.r:     ld (.row),a
-        call row_addr
-        ld b,h
-        ld ixl,VCOLS/4
-.c:     DUP 4                          ; ~200 T a cell
-        exx
+        ld c,high TILES
+        ld a,(scr_or)
+        or $40
+        ld d,a
+        ld e,0
+        ld ixh,CROWS
+.r:     ld b,d                          ; DE = screen, HL = scanline table
+        ld h,c
+        ld ixl,VCOLS/16
+.c:     DUP 16
+        exx                             ; BC = next tile, HL = background on this page
         ld a,(bc)
+        cp (hl)
+        jr nz,1F
+        inc a                           ; tile 255 also uses the stale marker
+        jr z,2F
         inc c
-        ld l,a
-        ld a,(hl)
-        inc h
-        ld h,(hl)
-        ld l,a
-        ld sp,hl
-        ld h,d
-        exx
-        DUP 3
-        pop de
-        ld (hl),e
-        inc h
-        ld (hl),d
-        inc h
-        EDUP
-        pop de
-        ld (hl),e
-        inc h
-        ld (hl),d
-        ld sp,tile_sp
-        ld h,b
         inc l
+        exx
+        jr 3F
+2       dec a
+1       ld (hl),a
+        inc c
+        inc l
+        exx
+        ld l,a
+        DUP 7
+        ld a,(hl)
+        ld (de),a
+        inc h
+        inc d
+        EDUP
+        ld a,(hl)
+        ld (de),a
+        ld h,c
+        ld d,b
+3       inc e
         EDUP
         dec ixl
         jp nz,.c
         exx
         ld a,c
-        add a,32-VCOLS
-        ld c,a
-        jr nc,.pg
+        or a
+        jr nz,.pg
         inc b
+        inc h
+        exx
+        ld a,d                          ; the screen also turns a third at each wrap
+        add a,8
+        ld d,a
+        jr .next
 .pg:    exx
-        ld hl,.left
+.next:  ld hl,.left
         dec (hl)
         jr nz,.lib
-        exx
-        ld d,high TADR+2
-        ld h,d
-        exx
-.lib:
-.row EQU $+1
-        ld a,0
-        inc a
-        cp CROWS
-        jp c,.r
-.sp EQU $+1
-        ld sp,0
+        ld c,high TILES+8
+.lib:   dec ixh
+        jp nz,.r
         ret
 .left:  db 0
+cache_page: db high CACHE5
+split5: db 0
+split7: db 0
 
-attrs:  xor a
-        call attr_addr
-        ex de,hl
-        ld bc,MAPBUF
-        ld h,high TATTR
-        call upper
-        push af
-        ld bc,MAPBUF
-        call .rows
-        inc h
-        pop af
-        ld l,a
-        ld a,CROWS
-        sub l
-.rows:  ld ixl,a
-.r:     DUP VCOLS
-        ld a,(bc)
-        inc c
-        ld l,a
-        ld a,(hl)
-        ld (de),a
-        inc e
-        EDUP
+; A full-screen explosion discards the background on this page.
+stale_all:
+        ld a,(scr_or)
+        or a
+        ld hl,CACHE5
+        jr z,.go
+        ld hl,CACHE7
+.go:    ld (hl),255
+        ld d,h
+        ld e,1
+        ld bc,VCOLS*CROWS-1
+        ldir
+        ret
+
+; Convert an attribute address to a cache byte. Preserve BC, DE and HL.
+stale_cell:
+        push hl
+        ASSERT VROW = 0
+.delta EQU $+1
+        ld a,0
+        add a,h
+        ld h,a
+        ld (hl),255
+        pop hl
+        ret
+
+; B rows starting at C, or a clipped rectangle of D columns from E.
+stale_rows:
+        ld de,VCOLS*256
+stale_rect:
         ld a,c
-        add a,32-VCOLS
+        rrca
+        rrca
+        rrca
+        ld l,a
+        and 3
+        ld h,a
+        ld a,(cache_page)
+        add a,h
+        ld h,a
+        ld a,l
+        and $E0
+        or e
+        ld l,a
+        ld a,VCOLS
+        sub d
         ld c,a
-        jr nc,.p
+        add a,a
+        add a,c                         ; LD (HL),n + INC L is three bytes
+        ld (.enter),a
+        ld de,32
+.r:     push hl
+.enter EQU $+1
+        jr .fill
+.fill:  DUP VCOLS
+        ld (hl),255
+        inc l
+        EDUP
+        pop hl
+        add hl,de
+        djnz .r
+        ret
+
+; Read two map indices with each POP. DE always holds the last word
+; beneath SP, including at the first interrupt (see isr in frame.asm).
+attrs:  call upper
+        ld ixl,a
+        ld b,a
+        ld a,CROWS
+        sub b
+        ld ixh,a
+        ld a,(scr_or)
+        or $58
+        ld b,a
+        ld c,0
+        ld h,high TATTR
+        ld de,(MAPBUF-2)
+        ld (.sp),sp
+        ld sp,MAPBUF
+.r:     DUP VCOLS/2
+        pop de
+        ld l,e
+        ld a,(hl)
+        ld (bc),a
+        inc c
+        ld l,d
+        ld a,(hl)
+        ld (bc),a
+        inc c
+        EDUP
+        jr nz,.p
         inc b
-.p:     ld a,e
-        add a,32-VCOLS
-        ld e,a
-        jr nc,.q
-        inc d
-.q:     dec ixl
+.p:     dec ixl
         jp nz,.r
+        inc h
+        ld a,ixh
+        ld ixl,a
+        ld ixh,0
+        or a
+        jp nz,.r
+.sp EQU $+1
+        ld sp,0
         ret
 
 row_addr:                               ; A = view cell row -> HL = first screen byte

@@ -1,0 +1,8 @@
+*.dsk binary
+*.tap binary
+*.sna binary
+*.rom binary
+*.wasm binary
+*.gif binary
+*.png binary
+*.wav binary

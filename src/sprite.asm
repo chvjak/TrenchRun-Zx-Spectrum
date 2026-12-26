@@ -1,6 +1,6 @@
 ; Masked sprites, clipped to the view. Data: db bytes per row, rows, then (keep mask, pixels) pairs; four versions 2 px apart.
 
-draw_spr:                               ; HL -> 4 pointers, (sx) (sy) = centre in view pixels, A = colour of the cells it fills, 0 = none
+draw_spr:                               ; HL -> 4 pointers, (sx) (sy) = centre in view pixels, A = colour of the cells it fills
         ld (.colour),a
         ld (.tab),hl
         ld e,(hl)
@@ -59,6 +59,7 @@ draw_spr:                               ; HL -> 4 pointers, (sx) (sy) = centre i
         ret z
         ld l,a
 .fit:   ld a,l
+        ld (.width),a
         ld b,a                          ; entry = .be - 9*n
         add a,a
         add a,a
@@ -122,7 +123,28 @@ draw_spr:                               ; HL -> 4 pointers, (sx) (sy) = centre i
         cp b
         jr nc,.rows
         ld b,a
-.rows:  ld a,(scr_or)
+.rows:  push bc
+        push de
+        ld a,c
+        add a,b
+        dec a
+        srl a
+        srl a
+        srl a
+        srl c
+        srl c
+        srl c
+        sub c
+        inc a
+        ld b,a
+        ld a,(.cx)
+        ld e,a
+.width EQU $+1
+        ld d,0
+        call stale_rect
+        pop de
+        pop bc
+        ld a,(scr_or)
         ld (.or),a
 .row:   push bc
         ld l,c
@@ -162,8 +184,6 @@ draw_spr:                               ; HL -> 4 pointers, (sx) (sy) = centre i
         djnz .row
 .colour EQU $+1
         ld a,0
-        or a
-        ret z
         ld (rect.col),a                 ; cells that are mostly inside the box
 .x EQU $+1
         ld hl,0
@@ -195,9 +215,89 @@ draw_spr:                               ; HL -> 4 pointers, (sx) (sy) = centre i
         ld (rect.r2),a
         jp rect
 
+; The sight is always in the view. Its seven ink columns straddle the
+; quantized centre and its five active lines span sy-2 to sy+2.
+aim_next:
+        inc h
+        ld a,h
+        and 7
+        ret nz
+        ld a,l
+        add a,32
+        ld l,a
+        ret c
+        ld a,h
+        sub 8
+        ld h,a
+        ret
+
+draw_sight:
+        ld a,(sx)
+        and $FE
+        sub 4
+        ld e,a
+        and 7
+        ld l,a
+        ld h,0
+        ld bc,T_SIGHT
+        add hl,bc
+        ld c,(hl)
+        inc hl
+        ld b,(hl)
+        ld (.aim),bc
+        cp 2
+        ld d,1
+        jr c,.one
+        inc d
+.one:   srl e
+        srl e
+        srl e
+        ld a,(sy)
+        sub 2
+        ld c,a
+        ld l,a
+        ld h,high SCRHI
+        ld a,(scr_or)
+        or (hl)
+        inc h
+        ld l,(hl)
+        ld h,a
+        ld a,l
+        add a,e
+        ld l,a
+.aim EQU $+1
+        call aim0
+        ld a,c
+        and 4
+        ld b,1
+        jr z,.line
+        inc b
+.line:  srl c
+        srl c
+        srl c
+.r:     ld a,c
+        call attr_addr
+        ld a,l
+        add a,e
+        ld l,a
+        ld a,(hl)
+        or $47
+        ld (hl),a
+        call stale_cell
+        bit 1,d
+        jr z,.next
+        inc l
+        ld a,(hl)
+        or $47
+        ld (hl),a
+        call stale_cell
+.next:  inc c
+        djnz .r
+        ret
+
 draw_ship:                              ; at (sx),(sy); always inside the view
         ld hl,(sx)
-        ld de,-24
+        ld de,-28
         add hl,de
         ld a,l
         and $FE
@@ -227,46 +327,73 @@ draw_ship:                              ; at (sx),(sy); always inside the view
         ld e,(hl)
         inc hl
         ld d,(hl)
-        inc de
-        ld a,(de)
-        inc de
-        ld b,a
+        ld a,(roll)
+        dec a
+        jr nz,.banked
+        ld (.level),de
+        ld a,(.sy)
+        ld l,a
+        ld h,high SCRHI
+        ld a,(scr_or)
+        or (hl)
+        inc h
+        ld l,(hl)
+        ld h,a
+        ld a,(.cx)
+        add a,l
+        ld l,a
+        ld bc,$00FF
+        ld de,$AA55
+.level EQU $+1
+        call level0
+        jr .colour
+.banked:
+        ex de,hl
+        ld e,(hl)                       ; header and every following pair live in DE
+        inc hl                          ; so the interrupt can restore a pushed PC
+        ld d,(hl)
+        inc hl
+        ld (.sp),sp
+        ld sp,hl
         ld a,(.sy)
         ld c,a
-.row:   ld a,c
-        cp VH
-        jr nc,.colour
-        push bc
-        ld l,c
+        add a,d
+        ld (.end),a
+.row:   ld l,c
         ld h,high SCRHI
         ld a,(hl)
 .or EQU $+1
         or 0
         ld b,a
         inc h
-        ld a,(de)
-        inc de
+        pop de                          ; left skip and byte count
+        ld a,e
         add a,(hl)
 .cx EQU $+1
         add a,0
         ld l,a
         ld h,b
-        ld a,(de)
-        inc de
-        ld b,a
-.b:     ld a,(de)
-        inc de
-        and (hl)
-        ld c,a
-        ld a,(de)
-        inc de
-        or c
+        ld a,d                          ; relative entry into an unrolled row
+        ld (.enter),a
+.enter EQU $+1
+        jr .blit
+.blit:  DUP 8
+        pop de                          ; mask, ink
+        ld a,(hl)
+        and e
+        or d
         ld (hl),a
         inc l
-        djnz .b
-        pop bc
+        EDUP
+.endrow:
+        ASSERT .endrow-.blit = 48
         inc c
-        djnz .row
+        ld a,c
+.end EQU $+1
+        cp 0
+        jr nz,.row
+.sp EQU $+1
+        ld sp,0
 .colour:
         ld a,(roll)                     ; colour map number = roll*16 + shift*4 + (y & 7)/2, one byte per row, bit 7 = first cell
         add a,a
@@ -299,6 +426,20 @@ draw_ship:                              ; at (sx),(sy); always inside the view
         rrca
         and 31
         ld c,a
+        push de
+        push bc
+        ld a,(draw_ship.cx)
+        ld e,a
+        ld d,8
+        ld a,(draw_ship.sy)
+        and 7
+        cp 7
+        ld b,5
+        jr nc,.five
+        dec b
+.five:  call stale_rect
+        pop bc
+        pop de
         ld b,5
 .r:     ld a,c
         cp VH/8
@@ -343,19 +484,15 @@ place:                                  ; D = x, C = y, E = z in the canyon -> (
         ld (sy),hl
         ret
 
-draw_bolt:                              ; IX -> on, x, y, z, light colour. Two streaks from the wing tips
-        ld a,(ix+4)
-        and 7
-        or $40                          ; ink of its light, black paper
-        ld (.col),a
+draw_bolt:                              ; IX -> on, x, y, z, turn at firing
         ld a,(ix+3)
-        cp 70
+        cp AIM_Z
         ld a,(ix+1)
         jr nc,.streak                   ; far away the two are one
-        sub 10
+        sub 16
         call .streak
         ld a,(ix+1)
-        add a,10
+        add a,16
 .streak:
         ld d,a
         ld c,(ix+2)
@@ -402,25 +539,8 @@ draw_bolt:                              ; IX -> on, x, y, z, light colour. Two s
         cp 48
         jr c,.p
         ld b,2
-.p:     push bc                         ; first black cells along the way, then the streak on them
-        push de
-        push hl
-        push bc
-        push de
-        push hl
-        ld a,1
-        ld (.clr),a
-        call .walk
-        pop hl
-        pop de
-        pop bc
-        xor a
-        ld (.clr),a
-        call .walk
-        pop hl
-        pop de
-        pop bc
-        ret
+.p:     ld a,$FF                        ; no previous cell
+        ld (.last_h),a
 .walk:  push bc
         push de
         push hl
@@ -450,8 +570,6 @@ draw_bolt:                              ; IX -> on, x, y, z, light colour. Two s
         add hl,hl
         ret
 .stamp: ld a,h                          ; H = x, D = y: 3 px wide, 3 lines, cell in the bolt's colour
-        cp VCOLS*8
-        ret nc
         and 7
         ld c,a
         ld a,h
@@ -474,19 +592,27 @@ draw_bolt:                              ; IX -> on, x, y, z, light colour. Two s
         ld a,l
         add a,e
         ld l,a
-.clr EQU $+1
-        ld a,0
-        or a
-        jr z,.ink
+        push hl
         ld a,h
         and $F8
         ld h,a
+        ld a,(.last_h)
+        cp h
+        jr nz,.new
+        ld a,(.last_l)
+        cp l
+        jr z,.same
+.new:   ld a,h
+        ld (.last_h),a
+        ld a,l
+        ld (.last_l),a
         xor a
         DUP 7
         ld (hl),a
         inc h
         EDUP
         ld (hl),a
+        pop hl
         jr .c
 .ink:   ld b,3
 .s:     ld a,(hl)
@@ -496,21 +622,27 @@ draw_bolt:                              ; IX -> on, x, y, z, light colour. Two s
         ld a,h
         and 7
         jr nz,.in
-        dec b                           ; do not cross a cell border
-        jr .c
+        ret                             ; stop at the edge of the cell
 .in:    djnz .s
+        ret
+.same:  pop hl
+        jr .ink
 .c:     ld a,d
         rrca
         rrca
         rrca
         and 31
+        push hl
         call attr_addr
         ld a,l
         add a,e
         ld l,a
-.col EQU $+1
-        ld (hl),0
-        ret
+        ld (hl),$40+L_RED
+        call stale_cell
+        pop hl
+        jr .ink
+.last_h: db 0
+.last_l: db 0
 dot:    db $E0,$E0,$70,$38,$1C,$0E,$07,$07
 sx:     dw 0
 sy:     dw 0

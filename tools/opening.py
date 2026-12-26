@@ -3,7 +3,7 @@
 Then a codec after bx3d: each bank holds a run of pictures with their own library of 256 tiles; a picture is tile numbers, packed."""
 import hashlib, multiprocessing, os
 import numpy as np
-import canyon
+import canyon, fighter, gen
 COLS, ROWS, SS = 32, 18, 2; W, H = COLS * 8, ROWS * 8
 SHOTS = (64, 72, 40); TOTAL = sum(SHOTS)
 CUT, DEEP = .036, .06                               # half width and depth of the canyon, radius of the station = 1
@@ -54,25 +54,10 @@ def ball(O, D, foot0):
     l[c[gone]] = 0; g[c[gone]] = 0; lum[i] = l; glow[i] = g; return hit, lum, glow
 
 
-# ---------------------------------------------------------------- the ship: the space plane of the game as solids, about 1 wide; nose at +z
-def plane():
-    U = 1 / 48.; P = lambda q: [((x - 24) * U, (13 - y) * U) for x, y in q]; o = []
-    def add(poly, a, b, alb, glow=0., cut=()):
-        q = P(poly); area = sum(x0 * y1 - x1 * y0 for (x0, y0), (x1, y1) in zip(q, q[1:] + q[:1])); s, al, g = canyon.prism(2, q if area > 0 else q[::-1], a, b, alb, glow)
-        for c in cut: v = np.array(c, float); n = np.linalg.norm(v[:3]); s = np.vstack([s, (v / n).astype(np.float32)])
-        o.append((s, al, g))
-    nose = [(4.2, 0, 1, .92), (-4.2, 0, 1, .92), (0, 5, 1, .95), (0, -5, 1, .95)]
-    add([(21, 7), (27, 7), (30, 13), (27, 19.5), (21, 19.5), (18, 13)], -.3, .9, .85, 0, nose); add([(23, 1.5), (25, 1.5), (25.5, 8), (22.5, 8)], -.3, .1, .95, 0, [(0, 2.2, 1, .42)])
-    c = lambda x, y, r, n=8: [(x + r * np.cos(k * 2 * np.pi / n + .39), y + r * np.sin(k * 2 * np.pi / n + .39)) for k in range(n)]
-    add(c(24, 13.3, 3.6), -.36, -.29, .3); add(c(24, 13.3, 2.7), -.37, -.3, 0, 2.)
-    for s in (1, -1):
-        m = lambda q: [(24 + s * (x - 24), y) for x, y in q]
-        for q in ([(21, 9.6), (12, 5.8), (11.2, 7.6), (20, 12.4)], [(12, 5.8), (3.4, 1.6), (3, 3.2), (11.2, 7.6)], [(20, 14.4), (12, 18.6), (12.8, 20.6), (21, 17)], [(12, 18.6), (6.2, 22.6), (7, 24.2), (12.8, 20.6)]): add(m(q), -.24, .12, 1., 0, [(s * -.9, 0, 1, .34)])
-        add(m(c(3.4, 2.6, 1.2, 6)), -.26, .45, .9); add(m(c(6.4, 23.2, 1.2, 6)), -.26, .4, .9); add(m(c(16.4, 13.2, 2.7)), -.32, .2, .75); add(m(c(16.4, 13.2, 1.7)), -.34, -.3, 0, 2.)
-    return o
-
-
-PLANE = plane(); JETS = [(0, -.006, -.37, .058), (-.158, -.004, -.33, .036), (.158, -.004, -.33, .036)]
+# Shared with gen.ship. The nozzle profiles also locate the four light sources.
+PLANE = [part.solid() for part in fighter.PARTS]
+JETS = [(x/56, -y/56, part.aft/56, r/56) for part in fighter.PARTS if part.hot
+        for x,y,r in [part.profile]]
 
 
 def put_ship(lum, glow, F, cx, cy, M, at, R, burn, sun):
@@ -81,13 +66,13 @@ def put_ship(lum, glow, F, cx, cy, M, at, R, burn, sun):
     h, w = lum.shape; x0, y0, r = cx + F * at[0] / at[2], cy - F * at[1] / at[2], F * .75 / max(at[2] - .5, .3) + 3; a, b, c, d = int(max(0, x0 - r)), int(min(w, x0 + r)), int(max(0, y0 - r)), int(min(h, y0 + r))
     if a >= b or c >= d: return 0
     y, x = np.mgrid[c:d, a:b]; V = np.stack([(x + .5 - cx) / F, (cy - y - .5) / F, np.ones(x.shape)], -1).reshape(-1, 3); t, who, N = canyon.trace((-(np.asarray(at)) @ R).astype(np.float32), (V @ R).astype(np.float32), PLANE)
-    on = (who >= 0).reshape(x.shape); s = (M @ sun) @ R; al = np.array([q[1] for q in PLANE] + [0])[who]; gl = np.array([q[2] for q in PLANE] + [0])[who]; v = al * (.2 + .95 * np.clip(N @ s, 0, 1) + .22 * np.clip(-N[:, 2], 0, 1))
+    on = (who >= 0).reshape(x.shape); s = (M @ sun) @ R; al = np.array([q[1] for q in PLANE] + [0])[who]; gl = np.array([q[2] for q in PLANE] + [0])[who]; v = al * (.36 + .53 * np.clip(N @ s, 0, 1) + .56 * np.clip(-N[:, 2], 0, 1))
     if r > 9:                                       # a dark rim sets it off
         k = 2; e = np.pad(on, k); e = np.any([np.roll(e, (i, j), (0, 1)) for i in range(-k, k + 1) for j in range(-k, k + 1)], 0)[k:-k, k:-k]
     else: e = on
     L, G = lum[c:d, a:b], glow[c:d, a:b]; L[e] = 0; G[e] = 0; L[on] = v.reshape(x.shape)[on]; G[on] = gl.reshape(x.shape)[on]
     for jx, jy, jz, jr in JETS:                     # light of the engines
-        p = np.asarray(at) + R @ np.array([jx, jy, jz]); q = max(F * jr / p[2], .8); xx, yy = cx + F * p[0] / p[2], cy - F * p[1] / p[2]; k = np.exp(-(((x - xx) ** 2 + (y - yy) ** 2) / (q * 1.2) ** 2)); G[:] = np.maximum(G, burn * 1.3 * k * (R[2, 2] > 0))
+        p = np.asarray(at) + R @ np.array([jx, jy, jz]); q = max(F * jr / p[2], .8); xx, yy = cx + F * p[0] / p[2], cy - F * p[1] / p[2]; k = np.exp(-(((x - xx) ** 2 + (y - yy) ** 2) / (q * 1.2) ** 2)); G[:] = np.maximum(G, burn * .85 * k * (R[2, 2] > 0))
     o = np.zeros(lum.shape, bool); o[c:d, a:b] = on; return o
 
 
@@ -124,16 +109,29 @@ def render(n):
         S = [q for q in S if q[0][q[0][:, 2] == 1, 3].min(initial=99) > z - 1.5 and -q[0][q[0][:, 2] == -1, 3].max(initial=-99) < z + reach * 1.7]
         canyon.ROWS, canyon.COLS = ROWS, COLS       # this process only draws the film
         L = canyon.shade(S, np.broadcast_to(at.astype(np.float32), D.shape), D, reach)[0].repeat(SS, 0).repeat(SS, 1).ravel() * 1.05; G = L * 0; space = D[:, 1] > 0
-        sun = np.array([.45, .8, -.42]); q = ease(s, 0, .8); ship = np.array([mix(1.25, 0, q), mix(-1.15, -.08, q), mix(3.4, 2.2, ease(s))]); R = turn(mix(-20, 0, q), mix(8, 0, q), mix(38, 0, ease(s, .2, .95)) + 5 * np.sin(s * 9)); burn = 1
-    L, G = L.reshape(x.shape).copy(), G.reshape(x.shape).copy(); jet = G * 0; mask = G * 0 + put_ship(L, jet, F * SS, cx * SS, cy * SS, M, ship, R, burn, sun)
-    if k < 2: G[(jet > 0) & (L == 0)] *= .3
+        sun = np.array([.45, .8, -.42]); q = ease(s, 0, .8)
+        # Finish in the cruise camera, centred at screen (128,84) with the
+        # film's 24-line top border. Ease from perspective to a long lens.
+        lens = 1 + 3 * ease(s, .44, .82)
+        ship = np.array([mix(1.25, 0, q), mix(-1.15, 4/56, q), mix(3.4, 2., q)*lens])
+        R = turn(-20*(1-q), 8*(1-q), (38 + 5*np.sin(s*9))*(1-ease(s,.2,.82)))
+        burn = 1
+    L, G = L.reshape(x.shape).copy(), G.reshape(x.shape).copy(); jet = G * 0; mask = G * 0 + put_ship(L, jet, F * SS * (lens if k == 2 else 1), cx * SS, cy * SS, M, ship, R, burn, sun)
+    G[mask > 0] = 0
     st = stars(M, F, cx, cy); st = st[(st[:, 0] >= 0) & (st[:, 0] < W) & (st[:, 1] >= 0) & (st[:, 1] < H)].astype(int); sp = space.reshape(x.shape); st = st[[sp[b * SS, a * SS] and sp[min(b * SS + 9, H * SS - 1), min(a * SS + 9, W * SS - 1)] for a, b in st]] if len(st) else st
     f = lambda c: np.clip(c, 0, 1).reshape(H, SS, W, SS).mean((1, 3)).astype(np.float32); return f(L), f(G), f(jet), f(mask), st
 
 
+def dependencies():
+    # The film and the packed reel must both follow changes to the airframe.
+    from pathlib import Path
+    return (Path(canyon.__file__).read_bytes() + Path(fighter.__file__).read_bytes() +
+            Path(gen.__file__).read_text().split('def ship(')[1].split('def pod(')[0].encode())
+
+
 def film():
     """light, lamps, engines, where the ship is, of all pictures; stars. Cached until this file's upper part changes"""
-    f = 'build/cache/film-%s.npz' % hashlib.md5(open(__file__, encoding='utf8').read().split('# ---- codec')[0].encode() + open(canyon.__file__, 'rb').read()).hexdigest()[:12]
+    f = 'build/cache/film-%s.npz' % hashlib.md5(open(__file__, encoding='utf8').read().split('# ---- codec')[0].encode() + dependencies()).hexdigest()[:12]
     if os.path.exists(f): z = np.load(f, allow_pickle=True); return z['p'], z['s']
     os.makedirs('build/cache', exist_ok=True)
     with multiprocessing.Pool(max(1, min(12, (os.cpu_count() or 2) - 2))) as pool: r = pool.map(render, range(TOTAL), 1)
@@ -152,7 +150,7 @@ def cut(a): return a.reshape(-1, ROWS, 8, COLS, 8).transpose(0, 1, 3, 2, 4).resh
 
 def cells(p, s):
     """-> light per cell (pictures, cells, 64), hue 0 grey 1 engine 2 lamps, stars (0 or tile)"""
-    l, g, j = (cut(p[:, k]) for k in range(3)); m = lambda a: a.mean(-1); hue = np.where((m(j) > .12) & (m(j) > .85 * m(l)), 1, np.where((m(g) > .05) & (m(g) > .8 * m(l)), 2, 0)); v = np.where((hue == 1)[..., None], np.maximum(l * .8, j), np.maximum(l, g)); v = np.clip(v, 0, 1) ** .8; v[v.max(-1) < .1] = 0
+    l, g, j = (cut(p[:, k]) for k in range(3)); m = lambda a: a.mean(-1); hue = np.where((m(j) > .32) & (m(j) > .85 * m(l)), 1, np.where((m(g) > .05) & (m(g) > .8 * m(l)), 2, 0)); v = np.maximum(np.maximum(l, g), j); v = np.clip(v, 0, 1) ** .8; v[v.max(-1) < .1] = 0
     hue[v.max(-1) == 0] = 0; st = np.zeros(v.shape[:2], int)
     for n, q in enumerate(s):
         for x, y in q: st[n, y // 8 * COLS + x // 8] = LIB + (x % 8 // 2) + (y % 8 // 2) * 4
@@ -172,32 +170,61 @@ def pack(t, old):
     put(); return bytes(o) + b'\0'
 
 
+def cruise_tiles(last):
+    """Preserve the exact gameplay silhouette once the camera settles.
+    Reserve only touched cells. Background detail remains visible in holes."""
+    mask, ink = gen.ship(0)
+    y = gen.FLY_Y + gen.flight(0)//4 - 24 - mask.shape[0]//2
+    x = (W-mask.shape[1])//2
+    def place(bits):
+        canvas = np.zeros((H,W), bool)
+        canvas[y:y+len(bits), x:x+bits.shape[1]] = bits
+        return cut(canvas)[0]
+    cover, white = place(mask), place(ink)
+    idx = np.flatnonzero(cover.any(1))
+    background = last[idx].reshape(-1,8,8) > BAYER
+    out = np.where(cover[idx].reshape(-1,8,8), white[idx].reshape(-1,8,8), background)
+    return idx, np.packbits(out, axis=2)[:,:,0]
+
+
 def segment(a):
     """one run of pictures -> attributes + tiles, packed pictures, tile numbers"""
     import tiles
-    v, hue, st, w, thr = a; hot = np.eye(3)[hue] * 4 * (v.max(-1) > 0)[..., None]; X = np.concatenate([v, hot], -1).astype(np.float64); on = v.max(-1) > 0; q = X[on]; k = tiles.cluster(np.vstack([q[:1] * 0, q]), np.concatenate([[1], w[on]]), LIB, 16)[1:]
-    C = np.zeros((LIB, 67)); at = np.zeros(256, np.uint8); px = np.zeros((256, 8), np.uint8); at[LIB:] = 0x47
-    for i in range(1, LIB):
+    v, hue, st, w, thr, final = a
+    budget = LIB
+    if final:
+        indices, exact = cruise_tiles(v[-1])
+        budget -= len(indices)
+    hot = np.eye(3)[hue] * 4 * (v.max(-1) > 0)[..., None]; X = np.concatenate([v, hot], -1).astype(np.float64); on = v.max(-1) > 0; q = X[on]; k = tiles.cluster(np.vstack([q[:1] * 0, q]), np.concatenate([[1], w[on]]), budget, 16)[1:]
+    C = np.zeros((budget, 67)); at = np.zeros(256, np.uint8); px = np.zeros((256, 8), np.uint8); at[LIB:] = 0x47
+    for i in range(1, budget):
         if not (k == i).any(): C[i] = 9; continue
         C[i] = np.average(q[k == i], 0, w[on][k == i]); u = C[i, :64]; h = C[i, 64:].argmax(); hi = u.max() > .74 or h == 1; u = np.clip(u.mean() + (u - u.mean()) * 1.25, 0, 1); at[i] = HUES[h] if hi else HUES[h] & 7; px[i] = np.packbits(u.reshape(8, 8) / (1 if hi else .8) > BAYER, axis=1)[:, 0]
     for i in range(16): px[LIB + i, i // 4 * 2] = 128 >> i % 4 * 2
+    if final:
+        at[budget:LIB] = 0x47
+        px[budget:LIB] = exact
     T = np.zeros(v.shape[:2], np.uint8); o = []
     for n in range(len(v)):
         e = (X[n] ** 2).sum(1)[:, None] - 2 * X[n] @ C.T + (C ** 2).sum(1); e[:, 0] += 1e3; b = e.argmin(1)
-        if n: p = T[n - 1].astype(int); ok = (p > 0) & (p < LIB); r = np.arange(len(b)); b = np.where(ok & (e[r, np.minimum(p, LIB - 1)] < e[r, b] + thr / w[n] ** 2), p, b)
-        T[n] = np.where(on[n], b, st[n]); o.append(pack(T[n], T[n - 1] if n else None))
+        if n: p = T[n - 1].astype(int); ok = (p > 0) & (p < budget); r = np.arange(len(b)); b = np.where(ok & (e[r, np.minimum(p, budget - 1)] < e[r, b] + thr / w[n] ** 2), p, b)
+        T[n] = np.where(on[n], b, st[n])
+        if final and n >= len(v)-7:
+            T[n,indices] = np.arange(budget, LIB)
+        o.append(pack(T[n], T[n - 1] if n else None))
     return at.tobytes() + px.tobytes(), o, T
 
 
 def encode():
     """-> runs of pictures: (library, pictures, tile numbers, bank, offset); the fewer cells changed the tighter it gets"""
-    f = 'build/cache/reel-%s.npz' % hashlib.md5(open(__file__, 'rb').read() + open(canyon.__file__, 'rb').read()).hexdigest()[:12]
+    material = b''.join(a.tobytes() for a in gen.ship(0)) + bytes((gen.FLY_Y, gen.flight(0)))
+    f = 'build/cache/reel-%s.npz' % hashlib.md5(open(__file__, 'rb').read() + dependencies() + material).hexdigest()[:12]
     if os.path.exists(f): return list(np.load(f, allow_pickle=True)['r'])
     v, hue, st, ship = cells(*film()); w = (v.max(-1) > 0).sum(1) + 25.; at = [0]; thr = .05
     for a, b, n in zip(np.cumsum((0,) + SHOTS), np.cumsum(SHOTS), PARTS): c = np.cumsum(w[a:b]); at += [a + int(np.searchsorted(c, c[-1] * k / n)) for k in range(1, n)] + [int(b)]
     with multiprocessing.Pool(min(len(at) - 1, max(1, (os.cpu_count() or 2) - 2))) as pool:
         while thr < 9:
-            r = pool.map(segment, [(v[a:b], hue[a:b], st[a:b], ship[a:b], thr) for a, b in zip(at, at[1:])], 1); size = [len(q[0]) + sum(map(len, q[1])) for q in r]; full = dict.fromkeys(BANKS, 0); place = {}
+            r = pool.map(segment, [(v[a:b], hue[a:b], st[a:b], ship[a:b], thr, b == TOTAL) for a, b in zip(at, at[1:])], 1); size = [len(q[0]) + sum(map(len, q[1])) for q in r]; full = dict.fromkeys(BANKS, 0); place = {}
             for k in np.argsort(size)[::-1]:
                 b = min(full, key=full.get); place[k] = b, full[b]; full[b] += size[k]
             print('film: pictures', np.diff(at), 'bytes', size, 'banks', list(full.values()), 'slack %.2f' % thr, flush=True)
@@ -212,13 +239,6 @@ def encode():
 
 def picture(lib, t):
     at, px = np.frombuffer(lib[:256], np.uint8)[t], np.frombuffer(lib[256:], np.uint8).reshape(256, 8)[t]; b = np.unpackbits(px[..., None], axis=2).reshape(ROWS, COLS, 8, 8).transpose(0, 2, 1, 3).reshape(H, W); a = np.repeat(np.repeat(at.reshape(ROWS, COLS), 8, 0), 8, 1); return np.stack([b * (a >> k & 1) for k in (1, 2, 0)], -1) * np.where(a & 64, 255, 205)[..., None].astype(np.uint8)
-
-
-# ---------------------------------------------------------------- score: the game's key, a drone that gathers pace
-P = {'e1': 'D1 . . . . . . . . . . . A1 . . .', 'e2': 'A#1 . . . . . . . . . F1 . . . . .', 'e3': 'D1 . D1 . . . D1 . F1 . F1 . . . F1 .', 'e4': 'G1 . G1 . . . G1 . A1 . A1 . A1 . A1 .', 'e5': 'D1 D1 D2 D1 D1 D2 D1 D1 D2 D1 D1 D2 D1 D1 C2 A1',
-     'f1': '. . . . D4 . . . . . A4 . . . . .', 'f2': 'F4 . . . . . E4 . . . . . C4 . . .', 'f3': 'D4 . A4 . . . F4 . . . . . E4 . F4 .', 'f4': 'G4 . . . A#4 . . . A4 . . . C#5 . . .', 'f5': 'D5 . A4 D5 . A4 D5 . F5 . D5 F5 . E5 D5 A4'}
-D = {'g0': '................', 'g1': 'k...........k...', 'g2': 'k.....k.k.....k.', 'g3': 'k.h.k.h.k.k.ssss', 'g4': 'k.hks.hkk.hks.hs'}
-ORDER = ['e1 f1 g1', 'e2 f2 g1', 'e3 f3 g2', 'e4 f4 g3', 'e5 f5 g4', 'e5 f5 g4']
 
 
 if __name__ == '__main__':

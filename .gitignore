@@ -2,3 +2,7 @@
 /gen/
 /tools/bin/
 __pycache__/
+
+# Local high-resolution captures and alternate takes
+/dist/*.mp4
+/dist/dark-preview.wav

@@ -1,6 +1,38 @@
 ; Page flip and the 50 Hz interrupt; shared by the game and the opening (which set STEP_T, frames per picture).
 
-flip:                                   ; wait until the last picture was up for STEP_T frames, show the finished one, draw on the other
+        IFDEF STREAM_PAGES
+; While the previous page finishes scanning, start the next update and map
+; copy. The interrupt will latch the completed page on the next retrace.
+streaming: db 0
+pending:   db 0
+submit:
+        ld hl,ticks
+.wait:  ld a,(hl)
+        cp STEP_T-1
+        jr nc,.go
+        halt
+        jr .wait
+.go:    ld a,(scr_or)
+        xor $80
+        ld (scr_or),a
+        ld de,pending
+        di
+        ld a,(hl)
+        ld (de),a
+        ei
+        inc a
+        ld (late),a
+        ld hl,frames
+        inc (hl)
+        ret
+        ENDIF
+
+flip:
+        IFDEF STREAM_PAGES
+        ld a,(streaming)
+        or a
+        jp nz,submit
+        ENDIF
         ld hl,ticks
 .w:     halt
         ld a,(hl)
@@ -21,7 +53,7 @@ flip:                                   ; wait until the last picture was up for
         inc (hl)
         ret
 
-isr:    ld (.hl),hl                     ; the return address may have landed on a tile, on the word that DE still holds: put it back
+isr:    ld (.hl),hl                     ; the return address may have landed on sprite data, on the word that DE still holds: put it back
         pop hl
         ld (.pc),hl
         push de
@@ -32,6 +64,23 @@ isr:    ld (.hl),hl                     ; the return address may have landed on 
         push bc
         ld hl,ticks
         inc (hl)
+        IFDEF STREAM_PAGES
+        ld a,(pending)
+        or a
+        jr z,.stay
+        xor a
+        ld (pending),a
+        ld (hl),a
+        ld a,(setbank.shown)
+        xor 8
+        ld (setbank.shown),a
+        ld a,(setbank.bank)
+        ld hl,setbank.shown
+        or (hl)
+        ld bc,$7FFD
+        out (c),a
+.stay:
+        ENDIF
         call music_tick
         ld a,(border)
         or a

@@ -31,8 +31,13 @@ print_char:                             ; A = ascii, DE = cell -> next cell; kee
         pop hl
         ret
 glyph_at:
-        sub 32
-        ld l,a
+        sub '0'-1                       ; the font starts with the space, then comes '0'
+        jr nc,.k
+        xor a
+.k:     cp 'A'-'0'+1
+        jr c,.d
+        sub 'A'-'9'-1                   ; no signs between '9' and 'A'
+.d:     ld l,a
         ld h,0
         add hl,hl
         add hl,hl
@@ -114,108 +119,37 @@ draw_text:
         or a
         ret z
         dec (hl)
+        ld bc,1*256+2
+        call stale_rows
         ld hl,(msg_ptr)
         ld bc,(VROW+2)*256+$46
         jp print_mid
-.title: ld hl,txt_name                  ; double size, each letter pair in a laser colour
-        ld bc,(VROW+2)*256+2
-.c:     ld a,(hl)
-        inc hl
-        or a
-        jr z,.sub
-        push hl
-        push bc
-        call big_char
-        pop bc
-        pop hl
-        inc c
-        inc c
-        jr .c
+.title: ld bc,2*256+2
+        call stale_rows
+        ld bc,1*256+CROWS-2
+        call stale_rows
+        ld a,6
+        call setbank
+        ld hl,LOGO
+        ld de,MAPBUF                    ; window already drawn, reuse its scratch space
+        ld bc,576
+        ldir
+        call seven
+        ld hl,MAPBUF
+        ld a,(scr_or)
+        or $40
+        ld d,a
+        ld e,64
+        call draw_logo
 .sub:   ld a,(frames)
         and 32
         ld hl,txt_fire
         jr z,.p
         ld hl,txt_keys
-.p:     ld bc,(VROW+16)*256+$47
+.p:     ld bc,(VROW+CROWS-2)*256+$47
         jp print_mid
 
-big_char:                               ; A = ascii, B = row, C = col
-        push af
-        push bc
-        call cell_addr
-        ld a,c
-        rrca
-        and 3
-        ld hl,.cols
-        add a,l
-        ld l,a
-        jr nc,.nc
-        inc h
-.nc:    ld a,(hl)
-        ld b,2
-        call attr_run
-        pop bc
-        push bc
-        inc b
-        ld a,(hl)
-        push af
-        call cell_addr
-        pop af
-        ld b,2
-        call attr_run
-        pop bc
-        call cell_addr
-        pop af
-        push de
-        call glyph_at
-        pop de
-        ld b,4
-        call .half
-        ld a,e                          ; next cell row
-        add a,32
-        ld e,a
-        jr c,.third
-        ld a,d
-        sub 8
-        ld d,a
-.third: ld b,4
-.half:  push bc
-        ld c,(hl)
-        inc hl
-        ld b,4                          ; every bit twice
-.x1:    rlc c
-        rla
-        rrc c
-        rla
-        rlc c
-        djnz .x1
-        ld (.b1),a
-        ld b,4
-.x2:    rlc c
-        rla
-        rrc c
-        rla
-        rlc c
-        djnz .x2
-        ld b,a
-.b1 EQU $+1
-        ld a,0
-        call .put
-        inc d
-        call .put
-        inc d
-        pop bc
-        djnz .half
-        ret
-.put:   ld (de),a
-        inc e
-        push af
-        ld a,b
-        ld (de),a
-        pop af
-        dec e
-        ret
-.cols:  db $45,$43,$44,$47
+        INCLUDE "title.asm"
 
 ; ---------------------------------------------------------------- dashboard
 hud_all:
@@ -223,89 +157,222 @@ hud_all:
         ld (dirty),a
         ret
 hud_step:
+        call scope_step
         ld hl,dirty
         ld a,(hl)
         or a
         ret z
         dec (hl)
-        ld bc,22*256+20
-        call cell_addr
-        ld hl,(score)
-        call num4
-        ld bc,22*256+27                 ; hull: 8 bars, two a cell, two rows high
-        call .bars
-        ld bc,23*256+27
-.bars:  call cell_addr
-        ld a,(hull)
-        cp 3
-        ld a,$42
-        jr c,.r
-        ld a,$45
-.r:     ld b,HULL/2
-        call attr_run
+        ld a,(scr_or)
+        or $5A
+        ld h,a
+        ld l,4*32+1                     ; hull, rows 20 and 21
         ld a,(hull)
         ld c,a
+        cp 5
+        ld a,$45
+        jr nc,.health
+        ld a,$42
+.health:
         ld b,HULL/2
-.b:     xor a
+.bar:   set 5,l                         ; lower half stays lit on an odd hull value
         dec c
-        jp m,.e
-        ld a,$E0
+        jp p,.lower
+        xor a
+.lower: ld (hl),a
+        res 5,l
         dec c
-        jp m,.e
-        ld a,$EE
-.e:     push de
-        DUP 7
-        inc d
+        jp p,.upper
+        xor a
+.upper: ld (hl),a
+        inc l
+        djnz .bar
+
+        ; Use the light-mask scratch area to carry 4x32 bytes from bank 6.
+        ld a,6
+        call setbank
+        call score_glyphs
+        call seven
+        ld hl,mask_buf
+        ld a,(scr_or)
+        or $50
+        ld d,a
+        ld e,4*32+23
+        ld b,4
+.digit: push bc
+        push de
+        DUP 2
+        ld b,8
+1       ld a,(hl)
+        inc hl
         ld (de),a
+        inc e
+        ld a,(hl)
+        inc hl
+        ld (de),a
+        dec e
+        inc d
+        djnz 1B
+        ld a,d
+        sub 8
+        ld d,a
+        set 5,e
         EDUP
         pop de
         inc e
-        djnz .b
+        inc e
+        pop bc
+        djnz .digit
         ret
 
-print_tall:                             ; like print_char, two rows high
-        push hl
-        push de
-        call glyph_at
-        ld b,8
-.l:     ld a,(hl)
+; Each screen keeps its own projection number and the cell under its tag.
+SCOPE_BUF EQU CACHE5+VCOLS*CROWS
+        ASSERT SCOPE_BUF+384 <= $5F00
+tg_drawn: db 0
+scope5: db 0,0
+        ds 8
+scope7: db 0,0
+        ds 8
+scope_step:
+        ld ix,scope5
+        ld a,(scr_or)
+        or a
+        jr z,.page
+        ld ix,scope7
+.page:  ld a,(ix+1)
+        or a
+        jr z,.view
+        ld e,a
+        ld a,(scr_or)
+        or $5A
+        ld d,a
+        ld a,$42
+        ld (de),a
+        ld a,d
+        sub 10
+        ld d,a
+        DUP 8,i
+        ld a,(ix+2+i)
+        ld (de),a
+        inc d
+        EDUP
+        ld (ix+1),0
+.view:  ld a,(streaming)
+        or a
+        jr z,.index
+        ld a,(vpair)
+        add a,a
+        add a,a
+        ld b,a
+        ld a,(phase)
+        srl a
+        srl a
+        or b
+.index: cp (ix+0)
+        jp z,.tag
+        ld (ix+0),a
+.cached EQU $+1
+        cp 255
+        jr z,.copy
+        ld (.cached),a
+        ld l,a
+        ld h,0
+        DUP 5
+        add hl,hl
+        EDUP
+        ld de,SCOPE
+        add hl,de
+        ld a,6
+        call setbank
+        ; Each entry in the list points at two pre-rendered 12-byte lines.
+        ld de,SCOPE_BUF
+        ld a,16
+.strip: ld c,(hl)
         inc hl
-        ld (de),a
+        ld b,(hl)
+        inc hl
+        push hl
+        ld h,b
+        ld l,c
+        DUP 24
+        ldi
+        EDUP
+        pop hl
+        dec a
+        jr nz,.strip
+        call seven
+.copy:  ld hl,SCOPE_BUF
+        ld a,(scr_or)
+        or $50
+        ld d,a
+        ld e,3*32+10
+        ld a,4
+.row:   ex af,af'
+        DUP 8
+        ld a,e
+        DUP 12
+        ldi
+        EDUP
+        ld e,a
         inc d
-        ld (de),a
-        inc d
-        ld a,b
-        cp 5
-        jr nz,.s
-        ld a,d                          ; second cell
+        EDUP
+        ld a,d
         sub 8
         ld d,a
         ld a,e
         add a,32
         ld e,a
-.s:     djnz .l
-        pop de
-        inc e
-        pop hl
+        ex af,af'
+        dec a
+        jp nz,.row
+
+.tag:   ld a,(streaming)
+        or a
+        ret z
+        ld a,(over)
+        or a
+        ret nz
+        ld a,(tg_old)                   ; exactly the contact selected by target
+        or a
+        ret z
+        ld a,(tg_y)
+        ld e,7
+        call mul8
+        ld a,h
+        rrca
+        rrca
+        rrca
+        add a,3*32+10
+        push af
+        ld a,(tg_x)
+        ld e,12
+        call mul8
+        pop af
+        add a,h
+        ld e,a
+        ld (ix+1),a
+        ld a,(scr_or)
+        or $5A
+        ld d,a
+        ld a,(tg_drawn)
+        cp TG_STEPS
+        ld a,$47
+        ld hl,.track
+        jr c,.mark
+        ld a,$46
+        ld hl,.lock
+.mark:  ld (de),a
+        ld a,d
+        sub 10
+        ld d,a
+        DUP 8,i
+        ld a,(de)
+        ld (ix+2+i),a
+        ld a,(hl)
+        ld (de),a
+        inc d
+        inc hl
+        EDUP
         ret
-
-num4:   ld bc,-1000
-        call digit
-        ld bc,-100
-        call digit
-        ld bc,-10
-        call digit
-        ld a,l
-        add a,'0'
-        jp print_tall
-digit:  ld a,'0'-1
-.l:     inc a
-        add hl,bc
-        jr c,.l
-        sbc hl,bc
-        jp print_tall
-
-txt_name:   db "GLASSCUT",0
-txt_fire:   db "PRESS FIRE",0
-txt_sector: db "SECTOR "
-.n:         db "1",0
+.track: db $E7,$81,$81,$18,$18,$81,$81,$E7
+.lock:  db $18,$3C,$66,$DB,$DB,$66,$3C,$18

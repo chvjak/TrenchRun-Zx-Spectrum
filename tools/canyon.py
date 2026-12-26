@@ -2,9 +2,9 @@
 A view shows section `cur` from inside with `nxt` behind it. Every view is rendered twice: in daylight, and as a laser flying past would light it."""
 import hashlib, multiprocessing, os
 import numpy as np
-COLS, ROWS, VPX, VPY, F = 28, 24, 112, 80, 100.     # canvas in cells (the screen shows 20 x 19 of it), vanishing point, focal length
+COLS, ROWS, VPX, VPY, F = 36, 27, 144, 96, 100.     # canvas in cells (the screen shows IW x 19 of it), vanishing point, focal length
 CAM, LEN, VIEWS = 1.6875, 10., 16                   # camera height, section length, views per section
-PAIRS = ['WW', 'WN', 'WG', 'NN', 'NW', 'GW']  # sections that may follow each other
+PAIRS = ['WW', 'WN', 'WG', 'NN', 'NW', 'GW', 'GG']  # GG supplies the repeating gallery background
 HALF = {'W': 1.95, 'N': 1.12, 'G': 1.95}
 
 
@@ -29,32 +29,26 @@ def side(s, solids):
 def ngon(cx, cy, r, n=6, t=0.): return [(cx + r * np.cos(t + k * 2 * np.pi / n), cy + r * np.sin(t + k * 2 * np.pi / n)) for k in range(n)]
 
 
-def buttress(w, z, h, lean=.2, bulge=.5, alb=.95):
-    """crystal: a chamfered block that leans away from the canyon"""
-    P, a, g = prism(1, [(z + .1, w + .1), (z + .75, w - bulge), (z + 1.45, w - bulge), (z + 2.1, w + .1), (z + 2.1, w + 1.2), (z + .1, w + 1.2)], -.1, h, alb)
-    P = P.copy()
-    for q in P:                                             # tilt the faces that look into the canyon
-        if q[0] < -.1: q[1] -= lean * -q[0] * -1; q[:] = q / np.linalg.norm(q[:3])
-    cut = np.array([[-.55, .8, .22, 0]], np.float32); cut /= np.linalg.norm(cut[0, :3]); cut[0, 3] = cut[0, :3] @ np.array([w - bulge, h - .55, z + 1.1]); return np.vstack([P, cut]), a, g
-
-
-def wall(kind, s, z0, i):
-    """one module, 2.5 units long"""
-    w = HALF[kind]; z = z0; k = (i * 2 + (s > 0) + 'WNG'.index(kind)) % 4; o = [box(w + .35, w + 2.5, -.1, 2.5 + .35 * (k % 3), z, z + 2.5, .5)]
-    if kind == 'W':
-        if k == 0: o += [buttress(w, z, 2.9), box(w + .05, w + .5, .9, 1.02, z, z + 2.5, .9)]
-        if k == 1:                                          # pipes along the wall under a hood
-            o += [prism(2, ngon(w + .15, y, .17, 8, .39), z, z + 2.5, .85) for y in (.45, .95)] + [prism(2, [(w - .15, 1.75), (w + .5, 1.45), (w + .5, 2.15)], z + .1, z + 2.4, 1.)]
-        if k == 2: o += [box(w + .0, w + .6, -.1, 2.2, z + q, z + q + .38, .9) for q in (.1, .95, 1.8)] + [box(w + .3, w + .5, 1.2, 1.5, z + .3, z + 2.2, 1, .9)]
-        if k == 3: o += [prism(1, [(q[0] + z + 1.25, q[1] + w + .15) for q in ngon(0, 0, .55)], -.1, 3.1, .85), prism(1, [(q[0] + z + 1.25, q[1] + w + .15) for q in ngon(0, 0, .68)], 1.9, 2.15, 1.), box(w + .1, w + .5, .0, .4, z, z + 2.5, .8)]
-    if kind == 'N':
-        h = 3.1 if k % 2 else 2.8
-        if k in (0, 3): o += [buttress(w, z, h, .1, .12), box(w + .12, w + .5, 0, .5, z, z + 2.5, .8)]
-        if k == 1: o += [prism(2, [(w + .02, .9), (w + .5, .3), (w + .5, 2.6), (w + .02, 2.)], z + .15, z + 2.35, .9), box(w + .2, w + .5, 2.7, 2.8, z, z + 2.5, 1, .8)]
-        if k == 2: o += [box(w, w + .6, -.1, 2.7, z + q, z + q + .55, .95) for q in (.1, 1.4)] + [prism(2, ngon(w + .22, 1.5, .14, 6), z, z + 2.5, 1.)]
-    if kind == 'G':                                         # terraces, a wedge every second module
-        o += [box(w - .35, w + .6, -.1, .42, z, z + 2.5, .75), box(w - .02, w + .6, -.1, 1.05, z, z + 2.5, .95), box(w + .2, w + .5, 1.7, 1.82, z + .2, z + 2.3, 1, .9)]
-        if k % 2: o += [prism(1, [(z + .5, w + .4), (z + 1.25, w - .3), (z + 2., w + .4)], .4, 2.3, 1.)]
+def wall(kind, s, z, i):
+    """Armour courses above and below a recessed service channel. The cast
+    shadows and the ends of the projecting blocks give strong motion cues."""
+    w = HALF[kind]
+    k = (i + (s > 0)) % 2
+    top = (3.45, 3.8)[k]
+    o = [box(w + .22, w + 2.6, -.1, top, z, z + 2.5, .42),
+         box(w, w + .32, 0, 1.28, z + .04, z + 2.47, .83),
+         box(w, w + .32, 1.89, top - .15, z + .04, z + 2.47, .88),
+         box(w - .08, w + .26, 1.82, 1.92, z, z + 2.5, 1., .28)]
+    if k == 0:
+        # A stepped equipment bay, with a vertical bank of cooling fins.
+        for dz in (.18, .51, .84):
+            o.append(box(w - .14, w + .04, 2.12, 3.21, z + dz, z + dz + .2, .95))
+        o.append(box(w - .12, w + .1, .32, .91, z + 1.3, z + 2.32, .68))
+    else:
+        o += [box(w - .16, w + .04, 2.25, 2.84, z + .28, z + 1.96, .72),
+              box(w - .1, w + .03, .14, 1.35, z + 2, z + 2.34, .94)]
+    if kind == 'G':
+        o.append(box(w - .32, w + .1, -.1, .42, z, z + 2.5, .8))
     return o
 
 
@@ -62,15 +56,45 @@ def section(kind, z0):
     o = []
     for i in range(4):
         z = z0 + i * 2.5
-        for s in (-1, 1): o += side(s, wall(kind, s, z, i))
-        o.append(box(-.42, .42, -.1, .05, z + .15, z + 1.3, .95) if kind != 'N' else box(-.8, .8, -.1, .06, z + .1, z + .6, .95))
-        if kind == 'W': o += [box(x - .3, x + .3, -.1, .035, z + 1.5, z + 2.3, .8) for x in (-1.1, 1.1)]
+        for s in (-1, 1):
+            o += side(s, wall(kind, s, z, i))
     if kind == 'G':
-        for z in (z0 + 2., z0 + 7.):                        # arches over the canyon
-            o += [prism(2, [(-2.6, 2.75), (2.6, 2.75), (2.6, 3.15), (-2.6, 3.15)], z, z + .5, .9)]
-            for s in (-1, 1): o += side(s, [prism(2, [(1.1, 2.8), (2.05, 1.6), (2.4, 1.6), (2.4, 2.8)], z, z + .5, 1.)])
-    if kind == 'N': o += [prism(2, [(-1.6, 2.95), (0, 2.8), (1.6, 2.95), (1.6, 3.15), (-1.6, 3.15)], z0 + 5.1, z0 + 5.7, .8)]
+        for z in (z0 + 2., z0 + 7.):
+            o += [box(-2.6, 2.6, 2.75, 3.32, z, z + .5, .9),
+                  box(-2.4, 2.4, 2.78, 2.89, z - .04, z, .8, .55)]
+            for s in (-1, 1):
+                o += side(s, [prism(2, [(1.1, 2.8), (2.05, 1.6), (2.4, 1.6), (2.4, 2.8)], z, z + .5, 1.)])
+    if kind == 'N':
+        for z in (z0 + .1, z0 + 5.1):
+            o.append(box(-1.6, 1.6, 2.9, 3.2, z, z + .6, .8))
     return o
+
+
+def plating(p, N, alb, glow):
+    """World-space deck rails, inspection grilles, wall plates and running
+    lights. These repeat exactly on section boundaries in both light passes."""
+    x, y, z = p.T
+    u, v = np.abs(x), z % 2.5
+    deck = (N[:, 1] > .99) & (y < .01)
+    rail = (u > .45) & (u < .55)
+    hatch = (u < .35) & (v > .24) & (v < 1.84)
+    ribs = (v % .32) < .09
+    plate = np.where((v < .09) | (u % .72 < .055), .12, .55)
+    plate = np.where(u < .45, np.where(hatch & ribs, .43, .06), plate)
+    alb[deck] = np.where(rail, .96, plate)[deck]
+    glow[deck & rail] = .34
+    glow[deck & (u > .82) & (u < 1.07) & (v < .35)] = .95
+    wall = (np.abs(N[:, 0]) > .99) & (y < 3.9) & (u < 2.5)
+    bay = wall & (y > 1.28) & (y < 1.82)
+    alb[bay] = .06
+    glow[bay & (y > 1.45) & (y < 1.62) & (v < 1.88) & (v % .65 < .46)] = 1.25
+    # Inset panel seams, staggered across adjacent courses.
+    row = np.floor(y / .62)
+    seam = ((z + row * .43) % 1.25 < .065) | (y % .62 < .045)
+    alb[wall & ~bay & seam] *= .18
+    vent = wall & (y > 2.36) & (y < 2.71) & (v > .45) & (v < 1.8)
+    alb[vent & (v % .29 < .19)] = .08
+    glow[wall & (y > .98) & (y < 1.09) & (v > 1.5) & (v < 2.26)] = .82
 
 
 # barriers stand in the middle of a W or N section: kind, x0, x1, y0, y1 (units; 32 game units = 1)
@@ -106,7 +130,7 @@ def trace(O, D, S, far=1e9):
 
 
 # ---------------------------------------------------------------- the way in: CRUISE pictures high above the surface (a loop), then DIVE of them
-CRUISE, DIVE, IX, IY = 8, 32, 4, 2                  # IX, IY: window of the canvas they are drawn for, in cells
+CRUISE, DIVE, IX, IY, IW, IH = 8, 24, 2, 2, 32, 23          # IX, IY: window of the canvas they are drawn for, IW: its width, in cells
 
 
 def surface():
@@ -131,7 +155,7 @@ def moved(o, z):
 
 def way_in(t):
     """picture t -> camera position, rows right / up / forward, reach of the fog. Picture CRUISE + DIVE would be view 1 of a wide section"""
-    v0, v1 = LEN / CRUISE, LEN / VIEWS; n = DIVE + 1; s = max(0., (t - CRUISE + 1) / n) if t >= CRUISE else 0.; end = 4 * LEN + v1
+    v0, v1 = LEN / CRUISE, LEN / VIEWS; n = DIVE + 1; s = max(0., (t - CRUISE + 1) / n) if t >= CRUISE else 0.; end = 3 * LEN + v1
     z = t * v0 if t < CRUISE else (s ** 3 - 2 * s ** 2 + s) * n * v0 + (3 * s ** 2 - 2 * s ** 3) * end + (s ** 3 - s ** 2) * n * v1
     e = lambda a, b: (lambda q: q * q * q * (q * (6 * q - 15) + 10))(np.clip((s - a) / (b - a), 0, 1)); hump = lambda a, b: np.sin(np.pi * np.clip((s - a) / (b - a), 0, 1)) ** 2
     x = -4.6 * (1 - e(.05, .72)); y = 9.2 + (CAM - 9.2) * e(.08, .97); pitch = np.radians(21 * (1 - e(.45, 1)) + 11 * hump(.1, .85)); yaw = np.radians(14 * hump(.05, .7)); roll = np.radians(34 * hump(0, .62) - 13 * hump(.5, .95))
@@ -147,6 +171,8 @@ def render(a):
         for j in range(k - 1, k + 6): S += section('W', j * LEN) + moved(surface(), j * LEN)
         S = [s for s in S if s[0][s[0][:, 2] == 1, 3].min(initial=99) > z - 1.5 and -s[0][s[0][:, 2] == -1, 3].max(initial=-99) < z + reach * 1.9]
         y, x = np.mgrid[0:ROWS * 8 * ss, 0:COLS * 8 * ss]; D = (np.stack([((x + .5) / ss - VPX) / F, (VPY - (y + .5) / ss) / F, np.ones(x.shape)], -1).reshape(-1, 3) @ M).astype(np.float32); return shade(S, np.broadcast_to(at.astype(np.float32), D.shape), D, reach)
+    # Each straight section repeats after five units, including its sun shadows.
+    if pair[0] == pair[1] and not bar: v %= VIEWS // 2
     z = v * LEN / VIEWS; S = scene(*pair) + (barrier(*bar) if bar else [])
     S = [s for s in S if s[0][:, 2].size and -s[0][s[0][:, 2] == -1, 3].max(initial=-99) < z + 20 and s[0][s[0][:, 2] == 1, 3].min(initial=99) > z]
     y, x = np.mgrid[0:ROWS * 8 * ss, 0:COLS * 8 * ss]; D = np.stack([((x + .5) / ss - VPX) / F, (VPY - (y + .5) / ss) / F, np.ones(x.shape)], -1).reshape(-1, 3).astype(np.float32)
@@ -156,11 +182,13 @@ def render(a):
 def shade(S, O, D, reach, ss=2):
     t, who, N = trace(O, D, S); hit = who >= 0; p = O + D * np.where(hit, t, 0)[:, None]
     alb = np.array([s[1] for s in S] + [0], np.float32)[who]; glow = np.array([s[2] for s in S] + [0], np.float32)[who]; L = np.array([.45, .8, -.42], np.float32); L /= np.linalg.norm(L)
+    bulkhead = ((alb > 1.2) | (alb < .3)) & hit
+    plating(p, N, alb, glow)
     sun = np.clip(N @ L, 0, 1); q = hit & (sun > 0); sh = trace((p + N * 4e-3)[q], np.broadcast_to(L, (q.sum(), 3)), S, 30.)[1] >= 0; sun[np.nonzero(q)[0][sh]] = 0
-    bounce = .13 + .1 * N[:, 1] + .13 * np.clip(-N[:, 2], 0, 1) + .07 * np.clip(-N[:, 0], 0, 1); depth = np.where(hit, t, 99); fog = np.exp(-(depth / reach) ** 2)
-    day = np.where(hit, (alb * (bounce * (.6 + .3 * np.clip(p[:, 1], 0, 2)) + 1.05 * sun) + glow) * fog, 0)
+    bounce = .21 + .1 * N[:, 1] + .13 * np.clip(-N[:, 2], 0, 1) + .07 * np.clip(-N[:, 0], 0, 1); depth = np.where(hit, t, 99); fog = np.exp(-(depth / reach) ** 2)
+    day = np.where(hit, (alb * (bounce * (.6 + .3 * np.clip(p[:, 1], 0, 2)) +  .79 * sun) + glow) * fog, 0)
     l = np.stack([0 * p[:, 0], np.full(len(p), 1.4), p[:, 2] - .7], 1) - p; d = np.linalg.norm(l, axis=1); lit = np.where(hit, alb * (.16 + 1.15 * np.clip((N * l).sum(1) / np.maximum(d, .1), 0, 1) * np.clip(1.9 / np.maximum(d, .1), 0, 1.25)) + glow * .4 + .25 * day, 0) * .68
-    f = lambda c: c.reshape(ROWS * 8, ss, COLS * 8, ss).mean((1, 3)); return np.stack([f(np.clip(day, 0, 1)), f(np.clip(lit, 0, 1)), f(((alb > 1.2) | (alb < .3)) & hit)]).astype(np.float32)
+    f = lambda c: c.reshape(ROWS * 8, ss, COLS * 8, ss).mean((1, 3)); return np.stack([f(np.clip(day, 0, 1)), f(np.clip(lit, 0, 1)), f(bulkhead)]).astype(np.float32)
 
 
 def seen(b, k):
@@ -176,7 +204,12 @@ def views():
     f = f'build/cache/canyon-{hashlib.md5(open(__file__, "rb").read()).hexdigest()[:12]}.npy'
     if os.path.exists(f): return np.load(f)
     os.makedirs('build/cache', exist_ok=True)
-    with multiprocessing.Pool(max(1, min(12, (os.cpu_count() or 2) - 2))) as pool: r = np.array(pool.map(render, JOBS, 1))
+    # Reuse the identical second half of each straight run.
+    keys = [(j[0], j[1] % (VIEWS // 2)) if len(j) == 2 and j[0] in ('WW','NN','GG') else j for j in JOBS]
+    unique = list(dict.fromkeys(keys))
+    with multiprocessing.Pool(max(1, min(12, (os.cpu_count() or 2) - 2))) as pool:
+        rendered = dict(zip(unique, pool.map(render, unique, 1)))
+    r = np.array([rendered[j] for j in keys])
     for g in os.listdir('build/cache'):
         if g.startswith('canyon-'): os.remove('build/cache/' + g)
     np.save(f, r); return r

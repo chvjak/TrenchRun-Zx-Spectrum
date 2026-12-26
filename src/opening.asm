@@ -5,7 +5,7 @@ STEP_T EQU 3
 TOP_ROW EQU 3
         ORG $8000
         jp start
-chain:  dw 0                            ; the tape puts the address of the game's loader here
+chain:  dw 0                            ; the tape or disk loader supplies the return address
 
         INCLUDE "frame.asm"
         INCLUDE "music.asm"
@@ -140,7 +140,7 @@ engine: ld a,(pic)                      ; the ship passes by, then only a hum
         srl a
         srl a
         ld b,a
-        ld a,13
+        ld a,11
         sub b
         jr c,.low
         cp 4
@@ -300,11 +300,45 @@ caption:
         cp (hl)
         ret nz
         inc hl
+        ld a,(hl)
+        dec a
+        jr z,.logo
         call say
         ld (next_cap),hl
         ret
+.logo:  inc hl
+        ld (next_cap),hl
+        ld a,7
+        call setbank
+        ld hl,LOGO
+        ld de,$50A0
+        call draw_logo
+        ld hl,LOGO
+        ld de,$D0A0
+        jp draw_logo
+        INCLUDE "title.asm"
+caption_colours:
+        ld b,32
+.loop:  ld (hl),$47
+        set 7,h
+        ld (hl),$47
+        res 7,h
+        inc l
+        djnz .loop
+        ld b,32
+.lower: ld (hl),$45
+        set 7,h
+        ld (hl),$45
+        res 7,h
+        inc l
+        djnz .lower
+        ret
 say:    ld a,7                          ; HL = 32 letters less the spaces at the end, 0
         call setbank
+        push hl
+        ld hl,$5AA0
+        call caption_colours
+        pop hl
         ld de,$50A0                     ; rows 21, 22
 .c:     ld a,(hl)
         inc hl
@@ -359,7 +393,7 @@ captions:
         db 50,0
         db SHOT2+8,"           ONE WAY IN",0
         db SHOT3-8,0
-        db SHOT3+10,"            GLASSCUT",0
+        db SHOT3+10,1                   ; title artwork
         db 255
 txt_fire: db "           PRESS FIRE",0
 txt_load: db "         LOADING  GAME",0
@@ -375,6 +409,7 @@ pic:    db 0
 bank:   db 0
 ptr:    dw 0
 next_cap: dw 0
+LOGO:   INCBIN "../gen/logo.bin"
 FONT:   INCBIN "../gen/font.bin"
         DISPLAY "opening code end ",/H,$
         ALIGN 256

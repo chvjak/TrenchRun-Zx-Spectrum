@@ -1,5 +1,5 @@
 ; The end of the ship: pre-rendered pictures as large as the view (tools/boom.py). boom.asm, in the bank of the data, turns each row into
-; attributes and pixels in MAPBUF, as the screen may lie in the same place. This code lives in the free page behind the tile addresses.
+; attributes and pixels in MAPBUF, as the screen may lie in the same place. This code lives at $5F00 above the first background cache.
         DISP $5F00
 full:   db 0                            ; not 0: the next picture hides the canyon, which need not be drawn
 wreck:  ld a,BOOM_BANK
@@ -89,6 +89,10 @@ wreck:  ld a,BOOM_BANK
         jr .next
 .none:  dec sp
         jr .next
+txt_fire:   db "PRESS FIRE",0
+txt_sector: db "SECTOR "
+.n:         db "1",0
+txt_attack: db "DIVE AND HIT VENT",0
         DISPLAY "wreck end ",/H,$
         ASSERT $ <= $6000
 wreck_end:

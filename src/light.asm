@@ -113,31 +113,29 @@ light1: ld hl,.zbins                    ; list number = (x bin*3 + y bin)*6 + z 
         inc hl
         ld h,(hl)
         ld l,a
-        ld de,mask_buf
-        ld bc,MASK_MAX
+        ld a,(scr_or)
+        or a
+        jr nz,.fetch
+        inc hl                          ; bank 5 is visible with the mask bank
+        call .apply
+        jp seven
+.fetch: ld de,mask_buf
+        ld c,(hl)
+        inc hl
+        ld b,0
         ldir
-        ld a,7
-        call setbank
+        call seven
         ld hl,mask_buf
-        ld a,(pany)                     ; canvas row -> window row
+.apply: ld a,(pany)
         neg
         add a,(hl)
         inc hl
         ld (.r),a
-        push hl                         ; attribute address of that row, which may lie above the view
-        ld l,a
-        rlca
-        sbc a,a
-        ld h,a
-        DUP 5
-        add hl,hl
-        EDUP
-        ex de,hl
-        xor a
-        call attr_addr
-        add hl,de
-        ld (.ra),hl
-        pop hl
+        ld a,(scr_or)
+        or $58
+        ld (.attr),a
+        ld a,(panx)
+        ld (.pan),a
 .seg:   ld d,(hl)
         inc hl
         ld e,(hl)                       ; E = cells
@@ -145,33 +143,27 @@ light1: ld hl,.zbins                    ; list number = (x bin*3 + y bin)*6 + z 
         ld a,e
         inc a
         ret z
-        ld a,d
-        ld (.kind),a
-        rlca
-        jr nc,.same
-        push hl
-        ld hl,(.ra)
-        ld bc,32
-        add hl,bc
-        ld (.ra),hl
-        ld hl,.r
-        inc (hl)
-        pop hl
-.same:
 .r EQU $+1
-        ld c,0                          ; C = row
-        ld a,e
+        ld c,0
+        bit 7,d
+        jr z,.same
+        inc c
+        ld a,c
+        ld (.r),a
+.same:  ld a,e
         or a
         jr z,.seg
-        ld a,(panx)
-        ld b,a
-        ld a,d
-        and 63
-        sub b
-        ld d,a                          ; D = first column, signed
         ld a,c
         cp CROWS
         jr nc,.seg
+        ld a,d
+        and $40
+        ld (.kind),a
+        ld a,d
+        and 63
+.pan EQU $+1
+        sub 0
+        ld d,a                          ; D = first column, signed
         bit 7,d
         jr z,.l0
         ld a,e
@@ -190,14 +182,22 @@ light1: ld hl,.zbins                    ; list number = (x bin*3 + y bin)*6 + z 
         sub d
         ld e,a
 .fit:   push hl
-.ra EQU $+1
-        ld hl,0
+        ld a,c
+        rrca
+        rrca
+        rrca
+        ld l,a
+        and 3
+.attr EQU $+1
+        or $58
+        ld h,a
         ld a,l
-        add a,d
+        and $E0
+        or d
         ld l,a
 .kind EQU $+1
         ld a,0
-        bit 6,a
+        or a
         jr nz,.twins
         ld b,e
 .tint EQU $+1
@@ -213,19 +213,13 @@ light1: ld hl,.zbins                    ; list number = (x bin*3 + y bin)*6 + z 
         sub e
         jr c,.over
         ld (twins),a
-        push hl                         ; attribute address
-        ld a,c
-        rrca
-        rrca
-        rrca
-        ld l,a
-        and $E0
-        or d
-        ld ixl,a
+        push hl                         ; attribute, cache and map share a low byte
         ld a,l
+        ld ixl,a
+        ld a,h
         and 3
         add a,high MAPBUF
-        ld ixh,a                        ; IX = map cell
+        ld ixh,a
         ld a,(pany)
         add a,c
         cp SPLIT
@@ -264,52 +258,50 @@ light1: ld hl,.zbins                    ; list number = (x bin*3 + y bin)*6 + z 
         dec ixl
         jr nz,.a
         pop bc                          ; map
-        push bc
-        exx
-        pop bc
-        exx
         pop hl                          ; screen
         ex af,af'
         ld ixl,a
         ld a,(.lb)
         add a,a
-        add a,high TADR
+        add a,a
+        add a,a
+        add a,high TWINS
+        ld d,a
+        ld a,h
         ld ixh,a
-        ld b,h
-        ld (.sp),sp
-        ld sp,tile_sp
-.cell:  exx
-        ld a,(bc)
-        inc c
-        ld l,a
-        ld a,ixh
+        push hl
+        ld a,b
+        sub high MAPBUF
         ld h,a
-        ld a,(hl)
-        inc h
-        ld h,(hl)
-        ld l,a
-        ld de,TWINS-TILES
-        add hl,de
-        ld sp,hl
-        exx
-        DUP 3
-        pop de
-        ld (hl),e
-        inc h
-        ld (hl),d
+        ld a,(cache_page)
+        add a,h
+        ld h,a
+        ld l,c
+        ld a,ixl
+.mark:  ld (hl),255
+        inc l
+        dec a
+        jr nz,.mark
+        pop hl
+.cell:  ld a,(bc)
+        inc c
+        ld e,a
+        DUP 7
+        ld a,(de)
+        ld (hl),a
+        inc d
         inc h
         EDUP
-        pop de
-        ld (hl),e
-        inc h
-        ld (hl),d
-        ld sp,tile_sp
-        ld h,b
+        ld a,(de)
+        ld (hl),a
+        ld a,d
+        sub 7
+        ld d,a
+        ld a,ixh
+        ld h,a
         inc l
         dec ixl
         jp nz,.cell
-.sp EQU $+1
-        ld sp,0
         pop hl
         jp .seg
 .lb:    db 0
@@ -389,12 +381,11 @@ rect:   ld a,(.r1)
 .c1:    db 0
 .c2:    db 0
 
-L_CYAN EQU 5
+L_RED EQU 2
+L_GREEN EQU 4
 L_AMBER EQU 6
 twins:     db 0
 light_n:   db 0
 light_tab: ds LIGHTS*4
-mask_buf EQU MAPBUF+CROWS*32            ; behind the cells of the view
-        ASSERT CROWS*32+MASK_MAX <= 768
-bar_runs EQU $BDC0                      ; row, column, cells of the yellow parts; behind the jump of the interrupt
-        ASSERT RUN_MAX <= 64
+mask_buf:  ds MASK_MAX                  ; temporary light list while bank 7 is active
+bar_runs:  ds RUN_MAX                   ; row, column, length of each yellow span

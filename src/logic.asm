@@ -16,8 +16,9 @@ update0:
         call shots
         call pass_barrier
         call far_pods
-        ld a,(lost)                     ; the burning ship lights the canyon
-        or a
+        ld hl,breach
+        ld a,(lost)                     ; the burning ship or the reactor lights the trench
+        or (hl)
         ret z
         ld a,(over)
         cp 8                            ; and goes up a second time
@@ -62,7 +63,39 @@ steer:  ld a,(over)
 .x:     ld a,b
         ld hl,vx
         call ease
-        ld b,0
+        ; Build lead during a held turn. Tap corrections hardly move the
+        ; sight. Release bleeds off lead twice as quickly as it accumulated.
+        ld hl,turn
+        ld a,b
+        or a
+        jr z,.centre
+        xor (hl)                        ; countersteering cancels the previous lead
+        jp p,.held
+        ld (hl),0
+.held:  ld a,b
+        or a
+        ld a,(hl)
+        jp m,.left
+        cp TURN_MAX
+        jr z,.pitch
+        inc (hl)
+        jr .pitch
+.left:  cp -TURN_MAX
+        jr z,.pitch
+        dec (hl)
+        jr .pitch
+.centre:
+        ld b,2
+.relax: ld a,(hl)
+        or a
+        jr z,.pitch
+        jp m,.negative
+        dec (hl)
+        jr .more
+.negative:
+        inc (hl)
+.more:  djnz .relax
+.pitch: ld b,0
         bit KEY_UP,c
         jr z,.d
         ld b,TOP_V
@@ -145,7 +178,7 @@ camera: ld a,(shipx+1)                  ; the window follows in whole cells, the
         add a,54
         ld e,a
         push hl
-        ld a,21
+        ld a,11
         call mul8
         ld a,h
         ld (panx),a
@@ -156,30 +189,35 @@ camera: ld a,(shipx+1)                  ; the window follows in whole cells, the
         add a,VPX
         ld (vpx),a
         pop hl
-        ld l,0
-        sra h
-        rr l
-        ld d,h
-        ld e,l
-        sra h
-        rr l
-        add hl,de
-        ld a,h
+        ld a,h                          ; 17/16 px a unit
+        sra a
+        sra a
+        sra a
+        sra a
+        add a,h
         add a,VCOLS*4
         ld (ship_sx),a
-        ld a,(shipy+1)                  ; 14..82 -> 5..0
+        ld a,(shipy+1)                  ; 14..82 -> 4..0
         neg
         add a,82
         ld e,a
         push de
-        ld a,19
+        ld a,17
         call mul8
         pop de
         ld a,215
         push hl
         call mul8
-        ld a,h
-        add a,40
+        ld a,(pos)                      ; two-pixel heave, independent of aim and collisions
+        and 31
+        cp 16
+        jr c,.rise
+        xor 31
+.rise:  add a,2
+        srl a
+        srl a
+        add a,h
+        add a,54
         ld (ship_sy),a
         pop hl
         ld a,h
@@ -192,7 +230,7 @@ camera: ld a,(shipx+1)                  ; the window follows in whole cells, the
         ld (vpy),a
         ret
 
-; Pods far ahead are only on the map: same 8 bytes as an object, but the distance counts lines of the map (4 z steps, one a picture)
+; Distant turrets use the same 8 bytes, with distance in pictures (4 z steps each)
 far_pods:
         ld ix,far_tab
         ld b,NFAR
@@ -225,7 +263,7 @@ far_pods:
         add ix,de
         djnz .l
 
-spawn:  ld hl,gap                       ; a pod every 210 z steps or so, a little more often in later sectors
+spawn:  ld hl,gap                       ; a turret every 175 z steps or so, a little more often in later sectors
         ld a,(hl)
         sub ZSPEED
         ld (hl),a
@@ -237,12 +275,19 @@ spawn:  ld hl,gap                       ; a pod every 210 z steps or so, a littl
         ld b,a
         call random
         and 63
-        add a,190
+        add a,163
         sub b
         ld (gap),a
         ld a,(over)
         or a
         ret nz
+        ld a,(sector)                   ; leave the last approach clear for the vent
+        cp SECTORS
+        jr nz,.normal
+        ld a,(passed)
+        cp SECTOR_LEN-8
+        ret nc
+.normal:
         ld ix,far_tab
         ld de,8
         ld b,NFAR
@@ -400,7 +445,7 @@ shots:  ld ix,shot_tab
         ld c,a
         ld d,(ix+2)
         ld e,(ix+4)
-        ld a,L_AMBER
+        ld a,L_GREEN
         call add_light
 .n:     ld de,10
         add ix,de
@@ -495,7 +540,14 @@ advance:
         ld de,way
         ld bc,WAY_N-1
         ldir
-        dec de                          ; DE = the last but one: what may follow it?
+        ld a,(sector)                   ; build a straight, unobstructed final approach
+        cp SECTORS
+        jr nz,.roll
+        ld a,(passed)
+        cp SECTOR_LEN-WAY_N-4
+        ld c,S_WIDE
+        jr nc,.none
+.roll:  dec de                          ; DE = the last but one: what may follow it?
         ld a,(de)
         ld (.last),a
         and 3
@@ -579,7 +631,7 @@ advance:
         ret
 .pairs: db 0,1,2, 4,3,0, 5              ; WW WN WG, NW NN -, GW
 
-; ---------------------------------------------------------------- player's lasers: 5 bytes: on, x, y, z, light
+; ---------------------------------------------------------------- player's lasers: 5 bytes: on, x, y, z, signed turn
 shoot:  ld hl,cool
         ld a,(hl)
         or a
@@ -611,13 +663,13 @@ shoot:  ld hl,cool
         inc hl
         ld (hl),SHIP_Z
         inc hl
-        ld (hl),L_CYAN
+        ld a,(turn)                     ; keep the firing angle for this bolt
+        ld (hl),a
         ld a,FIRE_GAP
         ld (cool),a
         ld a,1
         jp play_sfx
 
-BOLT_V EQU 14
 bolts:  ld ix,bolt_tab
         ld b,NBOLT
 .l:     push bc
@@ -629,6 +681,13 @@ bolts:  ld ix,bolt_tab
         ld (ix+0),2
         jr .lit
 .fly:   ld a,(ix+3)
+        cp AIM_Z
+        jr nc,.straight
+        ld a,(ix+1)
+        add a,(ix+4)
+        ld (ix+1),a
+        ld a,(ix+3)
+.straight:
         add a,BOLT_V
         ld (ix+3),a
         cp VIEW_Z
@@ -658,7 +717,7 @@ bolts:  ld ix,bolt_tab
         ld c,a
         ld d,(ix+1)
         ld e,(ix+2)
-        ld a,(ix+4)
+        ld a,L_RED
         call add_light
 .n:     ld de,5
         add ix,de
@@ -671,7 +730,7 @@ bolt_hits:                              ; IX = bolt -> carry if it hit a pod
         ld b,NOBJ
 .l:     ld a,(iy+0)
         dec a
-        cp T_FLOOR
+        cp VENT_ID
         jr nc,.n
         ld a,(ix+3)                     ; within -4..+22 behind the pod: more than one picture's approach
         sub (iy+3)
@@ -681,14 +740,36 @@ bolt_hits:                              ; IX = bolt -> carry if it hit a pod
         ld a,(ix+1)
         sub (iy+1)
         call absa
-        cp 25
+        cp 50                           ; twice the turret tolerance on each axis
         jr nc,.n
         ld a,(ix+2)
         sub (iy+2)
         call absa
-        cp 20
+        cp 40
         jr nc,.n
-        ld (iy+0),T_BOOM
+        ld a,(iy+0)
+        cp VENT_ID
+        jr nz,.hit
+        ld a,(over)
+        or a
+        jr nz,.n
+        ld a,(iy+3)                     ; the collar shields it until the last part of the dive
+        cp 80
+        jr nc,.n
+        ld a,(ix+1)                     ; thread the central opening, low over the deck
+        call absa
+        cp 12
+        jr nc,.n
+        ld a,(ix+2)
+        cp 26
+        jr nc,.n
+        ld a,1
+        ld (breach),a
+        ld a,SECTOR_LEN
+        ld (passed),a
+        ld hl,txt_won
+        call finish
+.hit:   ld (iy+0),T_BOOM
         ld (iy+4),0
         ld hl,(score)
         ld de,25
@@ -759,10 +840,193 @@ objects:
         jp nz,.l
         ret
 
-run_in:                                 ; a new canyon: fly B pictures without the ship; 96 fill the map
+run_in:                                 ; a new canyon: fly B pictures without the ship; 96 fill the queue
 .l:     push bc
         call advance
         call far_pods
         pop bc
         djnz .l
+        xor a                           ; only count sections after the dive
+        ld (passed),a
+        ret
+
+; ---------------------------------------------------------------- sectors, damage, a new game
+next_sector:                            ; another section done
+        ld a,(over)
+        or a
+        ret nz
+        ld hl,passed
+        inc (hl)
+        ld a,(hl)
+        ld b,a
+        ld a,(sector)
+        cp SECTORS
+        ld a,b
+        jr nz,.check
+        cp SECTOR_LEN-6
+        jr z,deploy_vent
+        cp SECTOR_LEN-3
+        jr nz,.check
+        ld a,4                          ; warning beep before the targeting run
+        call play_sfx
+        ld hl,txt_attack
+        jp show_msg
+.check: cp SECTOR_LEN
+        ret c
+        ld a,(sector)
+        cp SECTORS
+        jr z,missed
+        ld (hl),0
+        ld hl,sector
+        inc (hl)
+        ld a,2
+        ld (dirty),a
+        ld hl,speed
+        ld a,(hl)
+        add a,30
+        ld (hl),a
+        ld hl,hull                      ; a little repair
+        ld a,(hl)
+        cp HULL
+        jr nc,say_sector
+        inc (hl)
+        ld a,(hl)
+        cp HULL
+        jr nc,say_sector
+        inc (hl)                         ; repair a whole segment
+say_sector:
+        ld a,(sector)
+        add a,'0'
+        ld (txt_sector.n),a
+        ld a,(sector)                   ; pods reload faster
+        add a,a
+        add a,a
+        neg
+        add a,48
+        ld (reload),a
+        ld hl,txt_sector
+        jp show_msg
+; Enters 90 pictures ahead, reaches the ship just before the sector ends.
+; The long reload prevents the vent from firing during its one pass.
+deploy_vent:
+        ld ix,far_tab
+        ld de,8
+        ld b,NFAR
+.free:  ld a,(ix+0)
+        or a
+        jr z,.put
+        add ix,de
+        djnz .free
+        ret
+.put:   ld (ix+0),VENT_ID
+        ld (ix+1),0
+        ld (ix+2),14
+        ld (ix+3),FAR_D
+        ld (ix+4),255
+        ld (ix+5),S_WIDE
+        ret
+missed:
+        ld hl,txt_miss
+        jp finish
+
+
+play_sfx:                               ; keeps HL, B. Autofire must not cut off a hit.
+        ld c,a
+        ld a,(sfx)
+        cp c
+        jr c,.start
+        ret nz
+.start: push hl                         ; publish clip and offset in one instruction
+        ld l,c
+        ld h,0
+        ld (sfx),hl
+        pop hl
+        ret
+
+damage: ld b,a
+        ld a,(over)
+        or a
+        ret nz
+        ld a,8
+        ld (border),a
+        ld a,2
+        ld (dirty),a
+        ld a,3
+        call play_sfx
+        ld hl,hull
+        ld a,(hl)
+        sub b
+        jr z,.dead
+        jr c,.dead
+        ld (hl),a
+        ret
+.dead:  ld (hl),0
+        ld a,1
+        ld (lost),a
+        ld hl,txt_over
+finish: ld a,1                          ; HL = text
+        ld (over),a
+        call show_msg
+        ld a,255
+        ld (msg_t),a
+        ret
+
+new_game:
+        ld hl,game_vars
+        ld de,game_vars+1
+        ld bc,game_vars_end-game_vars-1
+        ld (hl),0
+        ldir
+        ld a,HULL
+        ld (hull),a
+        ld a,48
+        ld (shipy+1),a
+        ld a,1
+        ld (sector),a
+        ld a,120
+        ld (speed),a
+        ld a,6
+        ld (eng_vol),a
+        ld a,30
+        ld (gap),a
+        ld hl,way
+        ld b,WAY_N
+.l:     ld (hl),S_WIDE
+        inc hl
+        djnz .l
+        xor a
+        ld (phase),a
+        ld (vpair),a
+        ret
+
+div8:                                   ; DE = A*256/C, C < 100, through 1/C
+        ld hl,RECIP
+        ld b,0
+        add hl,bc
+        ld e,(hl)
+        ld c,100
+        add hl,bc
+        push af
+        push hl
+        call mul8
+        pop de
+        pop af
+        push hl
+        ld h,d
+        ld l,e
+        ld e,(hl)
+        call mul8
+        pop de
+        ld e,d
+        ld d,0
+        add hl,de
+        ex de,hl
+        ret
+
+negde:  xor a
+        sub e
+        ld e,a
+        sbc a,a
+        sub d
+        ld d,a
         ret

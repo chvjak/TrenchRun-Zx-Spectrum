@@ -1,24 +1,52 @@
-# GLASSCUT
+# Trench Run
 
-A trench-run shooter for the ZX Spectrum 128K. Fly a cross-winged space plane through a pre-rendered grey machine canyon that widens, narrows and runs under arches. Shoot the guard pods on the walls and the floor, dodge barriers. Laser bolts and blasts light up the walls and floor they pass, with tiles rendered for that light.
+A four-sector trench shooter for the ZX Spectrum 128K and +3. Bank past armoured towers, dodge turret fire and put a shot through the reactor vent.
 
-Load `dist/glasscut.sna`, or `dist/glasscut.tap` (choose 48 BASIC, `LOAD ""`; 128K model).
+**[Play in your browser](https://chvjak.github.io/TrenchRun-Zx-Spectrum/)** · [Download the release](https://github.com/chvjak/TrenchRun-Zx-Spectrum/releases/latest) · [Watch the run](dist/trench-run.gif)
 
-`dist/opening.tap` starts with a pre-rendered film, about eleven seconds: the ship flies up to a round station and down to the canyon that is cut around it. Then the same tape loads the game; with a real recorder stop the tape while the film runs. Fire skips it. `dist/opening.sna` is the film alone.
+![Fighter diving into the trench](dist/intro.gif)
 
-| Key | |
-|---|---|
-| O / P, cursor 5 / 8, Kempston | left / right |
-| Q / A, cursor 7 / 6, Kempston | up / down |
-| SPACE, M, 0, Kempston fire | lasers (hold) |
+## Play
 
-Before the game the plane cruises high above the surface; fire rolls it over and down into the canyon, a pre-rendered flight that ends where the game begins.
+| Version | How to start |
+| --- | --- |
+| [Spectrum +3 disk](dist/trench-run.dsk) | Insert the 180 KB disk in drive A and select **Loader**. The film plays, then the game loads automatically. Space skips the film. |
+| [128K game tape](dist/trench-run.tap) | Select 48 BASIC on a 128K Spectrum and enter `LOAD ""`. Start tape playback. This version goes straight to the game. |
+| [Browser](https://chvjak.github.io/TrenchRun-Zx-Spectrum/) | The emulator boots the same +3 disk. Enable sound with the sound button or click the screen. Fast disk accelerates the loader while the film and game run at normal speed. |
 
-The radar on the right shows a map of eight sections of canyon ahead, and below it a cross-section seen from behind, both to the same width. Rock is green, barriers yellow, pods red, your ship white. What comes nearer grows from faint dots to a bright mark, and fades once you pass it. Score and hull are below it.
+Press fire on the title screen to dive into the trench.
 
-Four sectors. A shot costs one hull cell, a barrier two; each new sector repairs one.
+| Keys | Action |
+| --- | --- |
+| O / P or 5 / 8 | Bank left / right |
+| Q / A or 7 / 6 | Climb / dive |
+| Space, M or 0 | Fire continuously |
+| Kempston | Steer and fire |
 
-## Build
-`python tools/build.py` (some minutes when the canyon, the tiles, the explosion or the film changed, else seconds; Python 3, numpy, Pillow; sjasmplus in `tools/bin/` or env `SJASMPLUS`). Tests, in the bundled emulator (gcc needed): `python tests/shots.py` (autopilot, picture rate, `build/play.png`), `tests/barriers.py` (each barrier: hit and gap, `build/barriers.png`), `tests/intro.py` (way in, `build/intro.png`), `tests/wreck.py` (explosion, `build/wreck.png`), `tests/opening.py` (film, `build/opening.png`), `tests/limits.py`, `tests/taptest.py` and `tests/taptest.py opening` (the tapes; 128K ROM, env `ZXROM`). T-states: `python tools/prof.py 200 [routine]`.
+The browser also supports arrow keys and touch controls. Hold a turn to lead the lasers into the bank. The white frame tracks the nearest visible turret. The red targeting computer follows the same target and shows a yellow diamond when locked.
 
-How it works: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+The eight hull segments absorb 16 shots. A barrier costs one full segment. Each new sector restores one segment. When the vent warning sounds, line up over the centre rail, dive to deck height and fire at close range.
+
+[Banking](dist/banking.gif) · [Passing fighters](dist/flyovers.gif) · [Target lock](dist/target.gif) · [Final pass](dist/finale.gif) · [AY flight theme](dist/flight-theme.wav)
+
+## Build and test
+
+Install Python 3, NumPy, Pillow and sjasmplus. Set `SJASMPLUS` to the assembler executable or put it in `tools/bin/sjasmplus.exe`. Run from the repository root.
+
+```sh
+python tools/build.py
+node tests/disk.mjs
+python tests/presentation.py
+python tests/renderer.py
+python tests/taptest.py
+```
+
+The first build renders the scenery, film and effects offline. Subsequent builds reuse cached data. The build writes the release disk and tape to both `dist/` and `site/`. Set `TRENCH_SCORE=march` to try the alternate soundtrack. The default is the faster dark score at 150 BPM.
+
+The disk test uses Node.js and the bundled +3 emulator. Python emulator tests need GCC. The tape test also needs a 32 KB Spectrum 128K ROM pointed to by `ZXROM`. The renderer check compares the scanned output with a full redraw across all four sectors. See [architecture](docs/ARCHITECTURE.md) for timings, disk layout and memory use.
+
+Use `python -m http.server 8000 --directory site` to play locally. Run `python tools/capture.py` for GIFs or `python tools/audio_preview.py --video` for video with sound using FFmpeg.
+
+## Credits
+
+The browser player builds on the [Prehistorik 2 ZX](https://chvjak.github.io/Prehistoric2-zxspectrum/) and [Flashback ZX](https://github.com/chvjak/Flashback-ZXSpectrum) players. The emulator uses Klive IDE and a floppy controller based on Fuse. [Emulator sources and licences](site/emulator/README.md). Spectrum +3 ROMs © Amstrad.

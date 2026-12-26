@@ -2,7 +2,7 @@
 ; put into MAPBUF before the view is painted, so they cost next to nothing and lasers light them like any wall.
 
 in_barrier:                             ; D = x, E = y -> carry if a ship or bolt there touches it. Keeps DE
-        ld hl,BAR_BOX                   ; x0 x1 y0 y1 : radar column, cells, line, lines
+        ld hl,BAR_BOX                   ; x0 x1 y0 y1
         call .entry
         ld a,(hl)
         inc hl
@@ -28,7 +28,6 @@ in_barrier:                             ; D = x, E = y -> carry if a ship or bol
         dec a
         add a,a
         add a,a
-        add a,a
         ld c,a
         ld b,0
         add hl,bc
@@ -38,8 +37,7 @@ barrier_cells:
         xor a
         call setbank
         call barrier_cells0
-        ld a,7
-        jp setbank
+        jp seven
 
 spans:                                  ; HL = cells to put into MAPBUF (tools/tiles.py, spans), C = window row of the first; its bank is paged in
 .seg:   ld a,(hl)

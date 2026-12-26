@@ -3,7 +3,7 @@ pattern, brightness, and the twin that is shown when a laser lights the cell. A 
 import hashlib, multiprocessing, os
 import numpy as np
 import canyon
-SPLIT, N, WAY_SAY = 11, 256, .5
+SPLIT, N, WAY_SAY = 13, 256, .55
 BAYER = (np.array([[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]]) + .5) / 16
 
 
@@ -36,14 +36,14 @@ def library(a):
 def encode():
     """-> maps (views, rows, cols), per library: day tiles, attributes, lit tiles, lit kinds (0: black + hue, 1: hue + white); barriers:
     maps like the views', and per cell 0 = as without barrier, 1 = changed, 2 = mostly barrier; the way in: maps of the
-    20 x 19 window. It has a small say in what tiles there are; lasers never light it"""
+    window. It has a small say in what tiles there are; lasers never light it"""
     f = 'build/cache/tiles-%s.npz' % hashlib.md5(open(__file__, 'rb').read() + open(canyon.__file__, 'rb').read()).hexdigest()[:12]
     if os.path.exists(f): z = np.load(f); return [z[k] for k in 'mdalkpcw']
     V = canyon.views(); ni = canyon.CRUISE + canyon.DIVE; W, V = V[-ni:, 0], V[:-ni]; nv = len(canyon.PAIRS) * canyon.VIEWS; c = V.reshape(len(V), 3, canyon.ROWS, 8, canyon.COLS, 8).transpose(0, 2, 4, 1, 3, 5); bar = c[nv:, :, :, 2].mean((-1, -2)); c = c[:, :, :, :2] ** .8
     base = c[[canyon.JOBS.index(j[:2]) for j in canyon.JOBS[nv:-ni]]]; diff = np.abs(c[nv:] - base).mean((-1, -2)).max(-1); use = np.where(bar > .5, 2, np.where(diff > .05, 1, 0)).astype(np.uint8)
     m = np.zeros(c.shape[:3], np.uint8); take = np.concatenate([np.ones(m[:nv].shape, bool), use > 0]); part = [slice(0, SPLIT), slice(SPLIT, canyon.ROWS)]
-    way = np.zeros((ni, 19, 20), np.uint8); w = W.reshape(ni, canyon.ROWS, 8, canyon.COLS, 8).transpose(0, 1, 3, 2, 4)[:, canyon.IY:canyon.IY + 19, canyon.IX:canyon.IX + 20] ** .8
-    wp = [slice(0, SPLIT - canyon.IY), slice(SPLIT - canyon.IY, 19)]; jobs = []
+    way = np.zeros((ni, canyon.IH, canyon.IW), np.uint8); w = W.reshape(ni, canyon.ROWS, 8, canyon.COLS, 8).transpose(0, 1, 3, 2, 4)[:, canyon.IY:canyon.IY + canyon.IH, canyon.IX:canyon.IX + canyon.IW] ** .8
+    wp = [slice(0, SPLIT - canyon.IY), slice(SPLIT - canyon.IY, canyon.IH)]; jobs = []
     for r, p in zip(part, wp):
         q = c[:, r][take[:, r]].reshape(-1, 2, 64); x = w[:, p].reshape(-1, 64); few = q[::7]; near = np.concatenate([((few[:, 0] ** 2).sum(1) - 2 * y @ few[:, 0].T).argmin(1) for y in np.array_split(x, 16)])      # lit as the canyon cell most like it
         jobs.append((np.concatenate([q, np.stack([x, few[near, 1]], 1)]), N, np.concatenate([np.ones(len(q)), np.full(len(x), WAY_SAY)])))
@@ -72,16 +72,57 @@ def spans(t, u):
 def patches(e): return [spans(t, u) for t, u in zip(e[5], e[6])]
 
 
-def packed(e, room):
-    """views as (base or None, bytes): the fewest that must be stored as what differs from another pair with the same section in front, to fit room"""
-    m, V = e[0], canyon.VIEWS; o = [(None, q.tobytes()) for q in m]; alt = []
-    for v in range(len(m)):
-        p = canyon.PAIRS[v // V]; b = canyon.PAIRS.index(p[0] * 2) * V + v % V if p[0] * 2 in canyon.PAIRS else v
-        if b != v: alt.append((spans(m[v], (m[v] != m[b]).astype(np.uint8)), v, b))
-    for q, v, b in sorted(alt, key=lambda q: len(q[0])):
-        if sum(len(d) for _, d in o) <= room: break
-        o[v] = b, q
-    return o
+def short(m):
+    """a map row by row, runs of black cells as 0, number"""
+    o = bytearray(); q = m.ravel().tolist() + [-1]; i = 0
+    while q[i] >= 0:
+        n = i
+        while q[n] == 0 and n - i < 255: n += 1
+        o += bytes((0, n - i)) if n > i else bytes((q[i],)); i = max(n, i + 1)
+    return bytes(o)
+
+
+def transition(frame, base, window):
+    """Emit the always-visible spans as offsets and unrolled copy lengths.
+    Edge spans still need the same clipping as barriers at runtime."""
+    rows, cols = window
+    top, left = frame.shape[0] - rows, frame.shape[1] - cols
+    changed = frame != base
+    out = bytearray()
+    for y, row in enumerate(changed):
+        # Paying for a short gap is cheaper than starting another span.
+        ids = np.flatnonzero(row)
+        for x, x1 in zip(ids, ids[1:]):
+            if x1-x <= 4:
+                row[x:x1] = True
+        if not top <= y < rows:
+            continue
+        limits = np.flatnonzero(np.diff(np.r_[False, row, False]))
+        for x, end in zip(limits[::2], limits[1::2]):
+            if x >= left and end <= cols:
+                # The leading byte is a JR displacement plus one (zero ends).
+                out.append(int(2*(cols - (end-x)) + 1))
+                out.extend(int(y*cols+x).to_bytes(2, 'little'))
+                out.extend(frame[y, x:end].tobytes())
+                row[x:end] = False
+    return bytes(out) + bytes(1) + spans(frame, changed)
+
+
+def packed(e, window=None):
+    """Three eight-picture loops. Transitions patch the loop under the camera.
+    The second half of a straight run aliases the first in the view table."""
+    m, V = e[0], canyon.VIEWS
+    out = []
+    for v, frame in enumerate(m):
+        pair = canyon.PAIRS[v // V]
+        base = canyon.PAIRS.index(pair[0] * 2) * V + v % (V // 2)
+        if pair[0] == pair[1]:
+            assert np.array_equal(frame, m[base])
+            out.append((None, frame.tobytes()))
+        else:
+            out.append((base, transition(frame, m[base], window) if window else
+                        spans(frame, (frame != m[base]).astype(np.uint8))))
+    return out
 
 
 def decode(e, v, mask=None, hue=(0, 1, 1)):

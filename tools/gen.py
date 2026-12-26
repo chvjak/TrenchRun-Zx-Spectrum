@@ -1,9 +1,9 @@
-"""Tables, sprites, font, score and first screen of GLASSCUT. Everything is computed here; no art files."""
+"""Tables, sprites, font and first screen of TRENCH RUN. Everything is computed here; no art files."""
 import numpy as np
 from PIL import Image, ImageDraw
-import boom
-FLY_Y = 21                        # added to the heights in flight()
-VROW, VH, VCOLS = 2, 152, 20      # view: first cell row, pixel height, cells across
+import boom, fighter
+FLY_Y = 37                        # added to the heights in flight()
+VROW, VH, VCOLS = 0, 144, 32      # view: first cell row, pixel height, cells across
 F, ZU = 100, 5                             # focal length px; world units per z step
 # lettering: hairlines above, heavy strokes below, 7 x 7
 ART = {l[0]: l[2:].split('/') for l in '''A .#####./.#...#./.#...#./#######/##...##/##...##/##...##
@@ -32,16 +32,16 @@ W #.....#/#..#..#/#..#..#/##.#.##/##.#.##/##.#.##/#######
 X #.....#/.#...#./..#.#../..###../.##.##./##...##/##...##
 Y #.....#/#.....#/#.....#/#######/..##.../..##.../..##...
 Z #######/.....#./....#../..###../.##..../##...../#######
-0 #######/#.....#/#..#..#/##.#.##/##...##/##...##/#######
-1 .###.../...#.../...#.../..##.../..##.../..##.../.#####.
-2 #######/#.....#/......#/#######/##...../##...../#######
-3 #######/......#/......#/.######/.....##/.....##/#######
-4 #....#./#....#./#....#./#######/....##./....##./....##.
-5 #######/#....../#....../#######/.....##/#....##/#######
-6 #######/#....../#....../#######/##...##/##...##/#######
-7 #######/#.....#/......#/....##./...##../...##../...##..
-8 #######/#.....#/#.....#/#######/##...##/##...##/#######
-9 #######/#.....#/#.....#/#######/.....##/.....##/#######
+0 ..####./.##..##/.##..##/.##..##/.##..##/.##..##/..####.
+1 ...##../..###../...##../...##../...##../...##../.######
+2 ..####./.##..##/.....##/....##./...##../..##.../.######
+3 .#####./.....##/.....##/...###./.....##/.....##/.#####.
+4 ....##./...###./..####./.##.##./.######/....##./....##.
+5 .######/.##..../.##..../.#####./.....##/.....##/.#####.
+6 ..####./.##..../.##..../.#####./.##..##/.##..##/..####.
+7 .######/.....##/....##./...##../..##.../..##.../..##...
+8 ..####./.##..##/.##..##/..####./.##..##/.##..##/..####.
+9 ..####./.##..##/.##..##/..#####/.....##/.....##/..####.
 / ......#/.....#./....#../...#.../..#..../.#...../#......'''.split('\n')}
 
 
@@ -51,7 +51,7 @@ def glyph(c):
     return g
 
 
-def font(): return b''.join(np.packbits(glyph(chr(c)), 1).tobytes() for c in range(32, 91))
+def font(first=32): return b''.join(np.packbits(glyph(chr(c)), 1).tobytes() for c in range(first, 91))
 
 
 # ---------------------------------------------------------------- sprites: draw 'M' (opaque) and 'I' (ink) at 8x, average down
@@ -75,38 +75,56 @@ def pack(m, i, sh):
 
 
 def runs(m, i, sh):
-    """like pack, but every row says which part of it is used: db skip, bytes, then the pairs. For the ship, which is never clipped"""
+    """like pack, but every row says which part of it is used: db skip, 6*(8-bytes), then the pairs. For the ship, which is never clipped"""
     p = pack(m, i, sh); w, h = p[:2]; o = bytes((w, h))
     for r in range(h):
-        q = p[2 + r * w * 2:2 + (r + 1) * w * 2]; u = [k for k in range(w) if q[k * 2] != 255]; a, b = (u[0], u[-1] + 1) if u else (0, 1); o += bytes((a, b - a)) + q[a * 2:b * 2]
+        q = p[2 + r * w * 2:2 + (r + 1) * w * 2]; u = [k for k in range(w) if q[k * 2] != 255]; a, b = (u[0], u[-1] + 1) if u else (0, 1); o += bytes((a, (8 + a - b) * 6)) + q[a * 2:b * 2]
     return o
 
 
 def ship(roll):
-    """A space plane from behind: slim six-sided hull with one round main drive, a small engine on each side, a tail fin, and four slim
-    wings in a cross, the upper pair longer and cranked; a gun at every tip"""
-    a = Art(48, 26); t = np.radians(roll * 11); k = 1 - .14 * abs(roll)          # banked it is drawn a little smaller, to fit
-    R = lambda P: [(24 + k * ((x - 24) * np.cos(t) - (y - 13) * np.sin(t)), 13 + k * ((x - 24) * np.sin(t) + (y - 13) * np.cos(t))) for x, y in P]
-    mir = lambda P: [(48 - x, y) for x, y in P]
-    up, low = [(21, 10), (12, 6.6), (4, 1.6), (3, 3.6), (11, 9.2), (20, 13)], [(20, 14), (12, 18.2), (6, 23), (7.4, 24.6), (13, 20.6), (21, 17)]
-    for f in (list, mir):
-        a.p(R(f(up)), 1, .8); a.p(R(f(low)), 1, .8)
-        a.p(R(f([(2, 0.6), (5, .6), (5, 5.4), (2, 5.4)])), 1, .7); a.p(R(f([(5, 20.6), (8, 20.6), (8, 25.4), (5, 25.4)])), 1, .7)
-        q = R(f([(16.4, 13.2)]))[0]; a.o(*q, 3.1, 1, .8); a.o(*q, 1.4, 0, .1)
-    a.p(R([(23, 2), (25, 2), (26, 8), (22, 8)]), 1, .7); a.p(R([(21, 7), (27, 7), (30, 13), (27, 19.5), (21, 19.5), (18, 13)]))
-    q = R([(24, 13.4)])[0]; a.o(*q, 3.9, 0, .2); a.o(*q, 2.5, 1, .1); a.o(*q, 1., 0, .1)
+    """A cross-wing interceptor from behind, with a dark spine and four separated hot drives."""
+    a = Art(56, 26)
+    t = np.radians(roll * 10)
+    # Keep the span as it banks. Foreshorten the open wings to clear the frame.
+    def project(x, y):
+        return (28 + x * np.cos(t) - y * np.sin(t),
+                13 + x * np.sin(t) + y * (1 - .34 * abs(roll)))
+
+    for part in fighter.PARTS:
+        ink = part.albedo > .5
+        if len(part.profile) == 3:
+            x, y, radius = part.profile
+            a.o(*project(x, y), radius * (1 - .19 * abs(roll)), ink, part.outline)
+        else:
+            a.p([project(x, y) for x, y in part.profile], ink, part.outline)
     return a.get()
 
 
 def pod(kind):
-    """Guard pod: a faceted bud with one eye on a stalk. 0 = left wall, 1 = right wall, 2 = floor"""
+    """Armored twin-barrel flak turret: wall mounts face in, floor mount faces up."""
     a = Art(40, 34)
-    if kind == 2: a.p([(9, 33), (14, 24), (26, 24), (31, 33)])
-    else: a.p([(0, 5), (12, 12), (12, 23), (0, 30)])
-    a.p([(20, 1), (32, 6), (37, 16), (31, 26), (20, 30), (9, 26), (4, 16), (9, 6)]); a.p([(20, 2), (20, 8), (10, 7)], 0, .2); a.p([(31, 25), (26, 21), (35, 17)], 0, .2); a.p([(9, 25), (14, 21), (5, 17)], 0, .2)
-    a.o(20, 16, 7, 0, .2); a.o(20, 16, 4.4); a.o(20, 16, 1.7, 0, .1)
-    if kind == 1:
-        a.m, a.i = (q.transpose(Image.FLIP_LEFT_RIGHT) for q in (a.m, a.i))
+    if kind == 2:
+        # Low, bolted plinth and a squat rotating housing, with two upward guns.
+        a.p([(6, 33), (9, 27), (14, 24), (26, 24), (31, 27), (34, 33)], 1, .9)
+        a.p([(11, 25), (13, 17), (20, 14), (27, 17), (29, 25), (24, 28), (16, 28)], 1, .8)
+        a.p([(14, 18), (16, 14), (19, 16), (18, 24), (14, 24)], 0, .35)
+        a.p([(26, 18), (24, 14), (21, 16), (22, 24), (26, 24)], 0, .35)
+        a.p([(15, 16), (17, 3), (20, 3), (20, 18)], 1, .7)
+        a.p([(21, 18), (20, 3), (23, 3), (25, 16)], 1, .7)
+        a.p([(10, 30), (15, 29), (25, 29), (30, 30), (29, 33), (11, 33)], 0, .4)
+    else:
+        # Side mount: the rear wedge anchors to the wall; barrels point into the playfield.
+        a.p([(0, 4), (8, 7), (12, 12), (12, 23), (8, 28), (0, 31)], 1, .9)
+        a.p([(10, 10), (18, 5), (29, 7), (36, 13), (36, 21), (29, 27), (18, 29), (10, 24)], 1, .8)
+        a.p([(13, 11), (20, 8), (23, 12), (18, 16), (12, 16)], 0, .35)
+        a.p([(13, 23), (20, 26), (23, 22), (18, 18), (12, 18)], 0, .35)
+        a.p([(22, 11), (39, 9), (39, 13), (23, 16)], 1, .75)
+        a.p([(22, 17), (39, 15), (39, 19), (23, 20)], 1, .75)
+        a.p([(28, 12), (34, 11), (34, 14), (28, 15)], 0, .3)
+        a.p([(28, 17), (34, 16), (34, 19), (28, 19)], 0, .3)
+        if kind == 1:
+            a.m, a.i = (q.transpose(Image.FLIP_LEFT_RIGHT) for q in (a.m, a.i))
     return a
 
 
@@ -118,7 +136,12 @@ ORB = [16, 11, 7, 4]
 
 
 def orb():
-    a = Art(16, 16); a.o(8, 8, 6.6); a.o(8, 8, 4.3, 0, .1); a.o(8, 8, 2.6, 1, .1); return a
+    """Incoming plasma dart with a heavy silhouette, hot core, and short exhaust tail."""
+    a = Art(16, 16)
+    a.p([(1, 8), (5, 6), (11, 2), (15, 1), (14, 5), (10, 11), (8, 15), (7, 10)], 1, .8)
+    a.p([(3, 8), (8, 6), (12, 3), (10, 8), (7, 12), (7, 9)], 1, .25)
+    a.p([(5, 8), (9, 6), (11, 5), (9, 8), (7, 10)], 0, .15)
+    return a
 
 
 def flight(n):
@@ -130,9 +153,75 @@ def flight(n):
 
 
 def sight():
-    m = np.zeros((9, 9), bool); m[4, [0, 1, 2, 6, 7, 8]] = 1; m[[0, 1, 2, 6, 7, 8], 4] = 1; o = m.copy()
-    for d in (1, -1): o |= np.roll(m, d, 0) | np.roll(m, d, 1)
-    return o, m
+    """Open brackets with a single aiming pip, ink only, no opaque backing."""
+    m = np.zeros((9, 9), bool)
+    m[2:7, [1, 7]] = True
+    m[[2, 6], 2] = m[[2, 6], 6] = m[4, 4] = True
+    return m, m
+
+
+def sight_code():
+    """Compile the four shifts directly to ink operations, as in bx3d tiles."""
+    ink = sight()[1][2:7, 1:8]
+    code = ['T_SIGHT: dw aim0,aim1,aim2,aim3']
+    for k in range(4):
+        code.append(f'aim{k}:')
+        for y, row in enumerate(np.packbits(np.pad(ink, ((0, 0), (2*k, 9-2*k))), axis=1)):
+            for x, mask in enumerate(row):
+                if not mask:
+                    continue
+                if x:
+                    code.append('        inc l')
+                code.extend(('        ld a,(hl)', f'        or {mask}', '        ld (hl),a'))
+                if x:
+                    code.append('        dec l')
+            code.append('        call aim_next' if y < 4 else '        ret')
+    return '\n'.join(code) + '\n'
+
+
+def vent():
+    """Armoured collar of the reactor exhaust, seen obliquely from above."""
+    a = Art(32, 20)
+    a.p([(1, 13), (6, 3), (26, 3), (31, 13), (29, 19), (3, 19)], 1, .9)
+    a.p([(3, 13), (7, 5), (25, 5), (29, 13), (25, 16), (7, 16)], 0, .4)
+    for r, ink in ((10, 1), (7, 0)):
+        a.p([(16 + r * np.cos(t), 10 + r * .61 * np.sin(t))
+             for t in np.arange(12) * np.pi / 6], ink, .15)
+    return a
+
+
+def level_code():
+    """Compile the most frequent roll into straight-line Z80, like city tiles.
+    Zigzag on the screen to keep the horizontal steps short between rows."""
+    m, ink = ship(0)
+    out = []
+    registers = {0:'b', 255:'c', 170:'d', 85:'e'}
+    for shift in range(4):
+        out.append(f'level{shift}:')
+        data = pack(m, ink, shift * 2)
+        rows = np.frombuffer(data[2:], np.uint8).reshape(26, 8, 2)
+        col = 0
+        for y, row in enumerate(rows):
+            if y:
+                out.append('        call aim_next')
+            cols = np.flatnonzero(row[:, 0] != 255)
+            if len(cols) and abs(cols[-1]-col) < abs(cols[0]-col):
+                cols = cols[::-1]
+            for x in cols:
+                out.extend(['        inc l' if x > col else '        dec l'] * abs(x-col))
+                col = x
+                mask, bits = map(int, row[x])
+                if not mask:
+                    out.append(f'        ld (hl),{registers.get(bits, bits)}')
+                else:
+                    out.append('        ld a,(hl)')
+                    if mask | bits != 255:
+                        out.append(f'        and {registers.get(mask, mask)}')
+                    if bits:
+                        out.append(f'        or {registers.get(bits, bits)}')
+                    out.append('        ld (hl),a')
+        out.append('        ret')
+    return '\n'.join(out) + '\n'
 
 
 def sprites():
@@ -141,15 +230,21 @@ def sprites():
     for k in range(3):
         m, i = ship(k - 1)
         for s in range(4):
-            o[f'SHIP{k}_{s}'] = runs(m, i, s * 2)
+            if k != 1:
+                o[f'SHIP{k}_{s}'] = runs(m, i, s * 2)
             for y in range(4):                       # which cells turn white: one byte per row
-                M = np.zeros((40, 56), bool); M[y * 2:y * 2 + 26, s * 2:s * 2 + 48] = m & i; c = M.reshape(5, 8, 7, 8).sum((1, 3)); col += [int(''.join('01'[v] for v in q), 2) << 1 for q in (c > 13).astype(int)]
+                M = np.zeros((40, 64), bool)
+                M[y * 2:y * 2 + 26, s * 2:s * 2 + 56] = m & i
+                c = M.reshape(5, 8, 8, 8).sum((1, 3))
+                col.extend(np.packbits(c > 9, axis=1)[:, 0])
     for t in range(3):
         for k, (w, h) in enumerate(POD): m, i = pod(t).get(w, h); o.update({f'POD{t}_{k}_{s}': pack(m, i, s * 2) for s in (0, 2)})
     for b in range(boom.SMALL):
         for k, (w, h) in enumerate(BURST): o[f'BURST{b}_{k}_0'] = pack(*boom.small(b, w, h), 0)
-    for k, w in enumerate(ORB): m, i = orb().get(w, w); o.update({f'ORB{k}_{s}': pack(m, i, s * 2) for s in range(4)})
-    m, i = sight(); o.update({f'SIGHT{s}': pack(m, i, s * 2) for s in range(4)})
+    for k, w in enumerate(ORB): m, i = orb().get(w, w); o.update({f'ORB{k}_{s}': pack(m, i, s * 2) for s in (0, 2)})
+    # A centred vent always projects onto a cell boundary.
+    for k, (w, h) in enumerate(((32, 18), (24, 15), (16, 10), (10, 7), (6, 5))):
+        o[f'VENT{k}'] = pack(*vent().get(w, h), (w + 7) // 8 % 2 * 4)
     o['SHIPCOL'] = bytes(col); return o
 
 
@@ -163,31 +258,6 @@ def tables():
     return [('SQ', q & 255), ('SQH', q >> 8), ('SCALE', scale), ('SCRHI', y >> 3 & 0x18 | y & 7 | 0x40), ('SCRLO', y << 2 & 0xE0), ('SIZES', np.array(size) * 8 + osz)]
 
 
-# ---------------------------------------------------------------- score: an own tune in D minor, 16 rows a pattern
-N = {n: i for i, n in enumerate(['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'])}
-P = {'b1': 'D1 . . D2 D1 . A1 . D1 . . D2 C2 . A1 .', 'b2': 'A#1 . . A#2 A#1 . F1 . A#1 . . A#2 A1 . F1 .', 'b3': 'G1 . . G2 G1 . D1 . G1 . . G2 A#1 . D2 .', 'b4': 'A1 . . A2 A1 . E1 . A1 . C#2 . E2 . C#2 .',
-     'a1': 'D4 . A4 . F4 . D4 E4 F4 . E4 . C4 . A3 .', 'a2': 'D4 . F4 . A#4 . A4 F4 D4 . F4 . C5 . A4 .', 'a3': 'A#4 . G4 . D4 . G4 A4 A#4 . D5 . C5 . A#4 .', 'a4': 'A4 . . E4 . . C#4 . E4 . G4 . A4 . . .',
-     'c1': 'F5 . . . E5 . D5 . . . A4 . . . C5 .', 'c2': 'D5 . . . . . F5 . E5 . D5 . . . C5 .', '-': ' '.join('.' * 16)}
-D = {'d0': 'k...h...k.k.h...', 'd1': 'k.h.s.h.k.hks.h.', 'd2': 'k.h.s.hkk.s.s.ss'}
-ORDER = ['b1 - d0', 'b2 - d0', 'b3 - d0', 'b4 - d2', 'b1 a1 d1', 'b2 a2 d1', 'b3 a3 d1', 'b4 a4 d2', 'b1 c1 d1', 'b2 c2 d1', 'b3 a3 d1', 'b4 a4 d2']
-
-
-def music(P=P, D=D, ORDER=ORDER):
-    names = list(P) + list(D); note = lambda s: 0 if s == '.' else int(s[-1]) * 12 + N[s[:-1]] - 11; J = lambda v: ','.join(map(str, v))
-    o = ['M_PERIODS: dw ' + J(min(4095, round(1773400 / 16 / (440 * 2 ** ((k - 46) / 12)))) for k in range(1, 61)), 'M_PATTERNS:']
-    o += ['        db ' + J(note(x) for x in v.split()) for v in P.values()] + ['        db ' + J('.ksh'.index(x) for x in v) for v in D.values()] + ['M_ORDER:'] + ['        db ' + J(names.index(x) for x in l.split()) for l in ORDER]
-    return '\n'.join(o) + '\n        db 255\n'
-
-
 def screen():
-    """frame and dashboard, both screens start with it"""
-    b = np.zeros((192, 256), bool); a = np.full((24, 32), 0x07, np.uint8); yy, xx = np.mgrid[0:192, 0:256]; e = VROW * 8 + VH; b[e] = 1
-    def text(r, c, s, at):
-        a[r, c:c + len(s)] = at
-        for k, ch in enumerate(s): b[r * 8 + 1:r * 8 + 8, (c + k) * 8:(c + k) * 8 + 8] = glyph(ch)[1:]
-    b[e, 160:] = 0; b[VROW * 8 - 1, :160] = 1
-    text(21, 20, 'SCORE', 0x05); text(21, 27, 'HULL', 0x05); a[22, 20:24] = 0x47; a[23, 20:24] = 0x45      # numbers in two tones
-    b[128, 160:] = 1; a[:21, 20:] = 0x04                                                                    # radar, cells 20..31: map above, cross-section below
-    raw = np.packbits(b, 1); s = np.zeros(6144, np.uint8)
-    for y in range(192): o = (y & 0xC0) << 5 | (y & 7) << 8 | (y & 0x38) << 2; s[o:o + 32] = raw[y]
-    return s.tobytes() + a.astype(np.uint8).tobytes()
+    import panel
+    return panel.screen()

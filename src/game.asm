@@ -2,25 +2,31 @@
 
 NOBJ EQU 8                              ; ring of 8-byte objects in order of depth: type, x, y, z, timer, section
 NFAR EQU 5
-FAR_D EQU 123                           ; lines of the map
+FAR_D EQU 90                             ; pictures ahead at spawn
 NSHOT EQU 4
 NBOLT EQU 3
 T_LEFT EQU 1                            ; pods 1..3
 T_FLOOR EQU 3
-T_BOOM EQU 4
+VENT_ID EQU 4
+T_BOOM EQU 5
+BOLT_V EQU 14
 SHIP_Z EQU 14
 CAM_Y EQU 54                            ; the camera never moves: the window into the picture does
 ZSPEED EQU 4                            ; a picture; VIEWS of them make a section
 S_WIDE EQU 0
 S_NARROW EQU 1
 S_GALLERY EQU 2
-HULL EQU 8
+HULL EQU 16                             ; two half-segments per pill
+TURN_MAX EQU 12
+AIM_Z EQU SHIP_Z+4*BOLT_V
 SECTORS EQU 4
 SECTOR_LEN EQU 22                       ; sections per sector
 FIRE_GAP EQU 5
 
 ; ---------------------------------------------------------------- flow
-title:  ld a,1
+title:  xor a
+        ld (passed),a
+        ld a,1
         ld (demo),a
         call hud_all
         xor a
@@ -35,7 +41,6 @@ title:  ld a,1
 .n EQU $+1
         ld a,0
         call fly
-        call no_radar
         call hud_step
         ld a,(.n)
         inc a
@@ -45,7 +50,11 @@ title:  ld a,1
         or a
         ld a,0
         jr nz,.l
+        xor a
+        call setbank
         call new_game
+        call hud_all                    ; reset both HUD pages during the dive
+        call seven
         ld a,CRUISE                     ; roll over and down into the canyon; the next picture would be view 1
 .d:     ld (.m),a
         call flip
@@ -54,67 +63,37 @@ title:  ld a,1
         call fly
         ld a,(.m)
         cp CRUISE+16
-        jr nc,.map
+        jr nc,.hud
         xor a                           ; meanwhile the way ahead is made, 6 pictures at a time
         call setbank
         ld b,96/16
         call run_in
-        ld a,7
-        call setbank
-.map:   ld a,(.m)
-        cp WAY_IN-2
-        call nc,radar                   ; the radar comes on, on both screens
-        call hud_step
+        call seven
+.hud:   call hud_step
         ld a,(.m)
         inc a
         cp WAY_IN
         jr c,.d
-        xor a
-        ld (passed),a
 
-play:   call say_sector
-        call hud_all
+play:   xor a
+        call setbank
+        call say_sector
+        call seven
+        ld a,1
+        ld (streaming),a
 .l:     call flip
         call read_keys
         call step
         ld a,(over)
         or a
         jr z,.l
+        ld hl,streaming
+        ld (hl),0
         inc a
         ld (over),a
         cp 78
         jr nz,.l
         jp title
-
-new_game:
-        ld hl,game_vars
-        ld de,game_vars+1
-        ld bc,game_vars_end-game_vars-1
-        ld (hl),0
-        ldir
-        ld a,HULL
-        ld (hull),a
-        ld a,48
-        ld (shipy+1),a
-        ld a,1
-        ld (sector),a
-        ld a,120
-        ld (speed),a
-        ld a,6
-        ld (eng_vol),a
-        ld a,30
-        ld (gap),a
-        ld hl,way
-        ld b,WAY_N
-.l:     ld (hl),S_WIDE
-        inc hl
-        djnz .l
-        xor a
-        ld (phase),a
-        ld (vpair),a
-        ld a,2
-        ld (map_new),a
-        ret
 
 fly:                                    ; picture A of the way in: tools/canyon.py, way_in
         ld l,a
@@ -134,45 +113,64 @@ fly:                                    ; picture A of the way in: tools/canyon.
         ld (ship_sy),a
         ld a,VCOLS*4
         ld (ship_sx),a
-        ld de,2*256+4                   ; its 20 x 19 cells are the middle of the canvas
+        ld de,2*256+(COLS-VCOLS)/2      ; its cells are the middle of the canvas
         ld (panx),de
         dec hl
         dec hl
         dec hl
         call window.page
-        xor a
-        call window.copy
+        call window.short
         call paint
         call attrs
+        call stars
         call ship_pos
         call draw_ship
         jp draw_text
 
 step:   call update
-        ld a,(full)
+        ld a,(breach)                   ; cut from the blast to the escape above the surface
+        or a
+        jr z,.run
+        ld a,(over)
+        cp FULL_A+FULL_N
+        jr c,.run
+        and CRUISE-1
+        call fly
+        jp hud_step
+.run:   ld a,(full)
         or a
         jr nz,.blast
         call window
         call barrier_cells
+        call towers
         call paint
         call attrs
         call barrier_colour
+        call stars
+        call flyover
         call lights
         call draw_all
-.map:   call radar
-        jp hud_step
-.blast: call wreck
-        jr .map
+.hud:   jp hud_step
+.blast: call blast_ship
+        jr .hud
+
+blast_ship:
+        call stale_all
+        call wreck
+        ld a,(breach)                   ; on a hit the fighter pulls clear ahead of the fire
+        or a
+        ret z
+        call ship_pos
+        jp draw_ship
 
 ; ---------------------------------------------------------------- one picture of game time
 update: xor a                           ; most of it lies in bank 0, src/logic.asm
         call setbank
         call update0
-        ld a,7
-        jp setbank
+        jp seven
 
 ; ---------------------------------------------------------------- the way ahead: a queue of sections
-WAY_N EQU 11                            ; the map shows 10 of them
+WAY_N EQU 11                            ; look-ahead queue
 bar_last: db 0,0
 section_at:                             ; A = z (up to 191) -> A = kind of section there. Keeps the rest
         push hl
@@ -210,50 +208,8 @@ absa:    or a
         ret
 
 ; ---------------------------------------------------------------- pods, blasts: + kind of section it stands in
-SPAWN_Z EQU 156                         ; pods are on the radar before they are
+SPAWN_Z EQU 156                         ; pods become active before they are
 VIEW_Z EQU 124                          ; in sight
-next_sector:                            ; another section done
-        ld a,(over)
-        or a
-        ret nz
-        ld hl,passed
-        inc (hl)
-        ld a,(hl)
-        cp SECTOR_LEN
-        ret c
-        ld (hl),0
-        ld hl,sector
-        ld a,(hl)
-        cp SECTORS
-        jr z,won
-        inc (hl)
-        ld a,2
-        ld (dirty),a
-        ld hl,speed
-        ld a,(hl)
-        add a,30
-        ld (hl),a
-        ld hl,hull                      ; a little repair
-        ld a,(hl)
-        cp HULL
-        jr nc,say_sector
-        inc (hl)
-say_sector:
-        ld a,(sector)
-        add a,'0'
-        ld (txt_sector.n),a
-        ld a,(sector)                   ; pods reload faster
-        add a,a
-        add a,a
-        neg
-        add a,48
-        ld (reload),a
-        ld hl,txt_sector
-        jp show_msg
-won:
-        ld hl,txt_won
-        jp finish
-
 obj_at: add a,a                         ; A = number -> IX
         add a,a
         add a,a
@@ -261,33 +217,6 @@ obj_at: add a,a                         ; A = number -> IX
         ld d,0
         ld ix,obj_tab
         add ix,de
-        ret
-
-damage: ld b,a
-        ld a,(over)
-        or a
-        ret nz
-        ld a,8
-        ld (border),a
-        ld a,2
-        ld (dirty),a
-        call play_sfx
-        ld hl,hull
-        ld a,(hl)
-        sub b
-        jr z,.dead
-        jr c,.dead
-        ld (hl),a
-        ret
-.dead:  ld (hl),0
-        ld a,1
-        ld (lost),a
-        ld hl,txt_over
-finish: ld a,1                          ; HL = text
-        ld (over),a
-        call show_msg
-        ld a,255
-        ld (msg_t),a
         ret
 
 random: ld hl,(seed)                    ; 16-bit xorshift -> A
@@ -346,7 +275,7 @@ draw_all:
         ld d,0
         ld hl,T_ORB
         add hl,de
-        ld a,$46
+        ld a,$40+L_GREEN
         call draw_spr
 .sn:    ld de,10
         add ix,de
@@ -362,21 +291,25 @@ draw_all:
         add ix,de
         pop bc
         djnz .b
+        ld hl,breach
         ld a,(lost)
-        or a
-        jp nz,wreck
+        or (hl)
+        jp nz,blast_ship
         ld a,(over)
         or a
         jr nz,.nosight
-        ld a,(shipx+1)                  ; sight: where the lasers go
+        call target
+        ld a,(turn)                     ; at AIM_Z a bolt has taken four steering steps
+        add a,a
+        add a,a
+        ld hl,shipx+1
+        add a,(hl)
         ld d,a
         ld a,(shipy+1)
         ld c,a
-        ld e,70
+        ld e,AIM_Z
         call place
-        ld hl,T_SIGHT
-        xor a
-        call draw_spr
+        call draw_sight
 .nosight:
         call ship_pos
         call draw_ship
@@ -440,10 +373,18 @@ draw_obj:                               ; IX. Hidden while a narrow section lies
         ld a,b
         cp T_BOOM
         jr z,.boom
+        push af
+        call target_seen
+        pop af
         dec a
         ld hl,T_POD
         call pick
+        ld a,b
+        cp VENT_ID-1
         ld a,$47
+        jr nz,.draw
+        ld a,$45                        ; cyan exhaust port
+.draw:
         jp draw_spr
 .boom:  ld a,(ix+4)                     ; age 1..8 -> flash, fire, fire, embers, smoke; C = size*8
         srl a
@@ -459,6 +400,8 @@ draw_obj:                               ; IX. Hidden while a narrow section lies
 .big:   add a,e
         ld e,a
         ld d,0
+        srl e
+        srl e
         ld hl,T_BURST
         add hl,de
         ld a,b
@@ -468,10 +411,27 @@ draw_obj:                               ; IX. Hidden while a narrow section lies
         sub e
         ld d,a
         ld a,(de)
+        push af
+        ld a,(hl)
+        inc hl
+        ld h,(hl)
+        ld l,a
+        ld a,6
+        call setbank
+        ld c,(hl)
+        inc hl
+        ld b,0
+        ld de,MAPBUF                    ; lights have finished reading the map
+        ldir
+        call seven
+        pop af
+        ld hl,.burst
         jp draw_spr
+.burst: dw MAPBUF,MAPBUF,MAPBUF,MAPBUF
 .hue:   db $47,$46,$46,$42,$07
-pick:   add a,a                         ; 64 bytes per kind, 8 per size
+pick:   ld b,a                          ; 48 bytes per kind, 8 per size
         add a,a
+        add a,b
         add a,a
         add a,a
         add a,a
@@ -482,13 +442,6 @@ pick:   add a,a                         ; 64 bytes per kind, 8 per size
         add hl,de
         ret
 
-play_sfx:                               ; keeps HL, B
-        ld (sfx),a
-        xor a
-        ld (sfx_t),a
-        ret
-
-map_new: db 0                           ; pictures still to draw the map in full
 seed:   dw $A55A
 speed:  db 120                          ; pitch of the engine
 reload: db 40
@@ -497,6 +450,7 @@ shipx:  dw 0
 shipy:  dw 0
 vx:     db 0
 vy:     db 0
+turn:   db 0
 roll:   db 0
 ship_sx: dw 0
 ship_sy: dw 0
@@ -509,12 +463,19 @@ sector: db 0
 hull:   db HULL
 over:   db 0
 lost:   db 0
+breach: db 0
 demo:   db 0
 score:  dw 0
 kills:  dw 0
 dirty:  db 0
 msg_t:  db 0
 msg_ptr: dw 0
+tg_x:   db 0                            ; target box: centre, size of the pod*8, which pod, the one before, pictures since it was chosen
+tg_y:   db 0
+tg_s:   db 0
+tg_id:  db 0
+tg_old: db 0
+tg_k:   db 0
 obj_tab:  ds NOBJ*8
 shot_tab: ds NSHOT*10
 bolt_tab: ds NBOLT*5

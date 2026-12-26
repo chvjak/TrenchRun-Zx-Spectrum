@@ -82,6 +82,13 @@ class ZX:
     def poke16(s, n, v): a = s.sym.get(n, n); s.poke(a, v); s.poke(a + 1, v >> 8)
     def pic(s): return PAL[s.fb].reshape(192, 256, 3)
 
+    def completed_bank(s):
+        """At a logical flip the finished page may still be awaiting retrace."""
+        return 5 if s.pk('scr_or') else 7
+
+    def completed_pic(s):
+        return s.ram_pic(s.completed_bank())
+
     def ram_pic(s, bank=None):
         """picture straight from screen memory (no beam); default: the screen on show"""
         m = s.bank[(7 if s.r8('p7ffd') & 8 else 5) if bank is None else bank]; y = np.arange(192); o = (y & 0xC0) << 5 | (y & 7) << 8 | (y & 0x38) << 2

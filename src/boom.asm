@@ -101,10 +101,16 @@ boom_row:                               ; the next row -> MAPBUF: per cell 0, or
         exx
         djnz .c
         jr .x
-.none:  exx
+.none:  ld c,(hl)                       ; that many empty ones
+        inc hl
+.n:     exx
         ld (de),a
         inc de
         exx
+        dec b
+        dec c
+        jr nz,.n
+        inc b
         djnz .c
 .x:     ld (.at),hl
         ret
