@@ -6,6 +6,9 @@ P1FFD_MOTOR     EQU $0C             ; normal paging, ROM 3 (with $7FFD bit 4 set
 P1FFD_STOP      EQU $04             ; the same, motor off
 DISK_TRIES      EQU 6               ; per track; the head is recalibrated after the third failure
 DISK_WAIT       EQU 20000           ; SENSE DRIVE STATUS asked this often for the drive to be ready: ~2 s
+DISK_STEP_MS    EQU 12
+DISK_SETTLE_MS  EQU 30              ; default head settle time in the +3 ROM
+DISK_RECAL_STEPS EQU 77             ; maximum steps in one RECALIBRATE
 
 ; A -> the controller, once it asks for a byte (a result it still has for
 ; an earlier command is read and dropped first).  BC DE HL kept.
@@ -42,15 +45,19 @@ fdc_in:
 .none:  pop bc
         ret
 
-; after a SEEK or RECALIBRATE: wait for the drive to stop stepping, then
-; SENSE INTERRUPT STATUS.  A = ST0 ($20 = the seek ended normally),
-; dk_pcn = the cylinder the controller says the head is on.  BC DE HL kept.
+; A = step budget. As in +3DOS, delay before SENSE INTERRUPT STATUS:
+; the drive-busy bit can stay set until that command acknowledges the seek.
+; A = ST0 on return ($20 = seek ended normally), dk_pcn = reported cylinder.
+; BC DE HL kept.
 fdc_seek_end:
         push bc
-        ld bc,FDC_MSR
-.busy:  in a,(c)
-        and $0F                     ; a drive still busy stepping
-        jr nz,.busy
+        ld b,a
+        inc b                       ; one extra step period for controller completion
+.step:  ld a,DISK_STEP_MS
+        call .delay_ms
+        djnz .step
+        ld a,DISK_SETTLE_MS
+        call .delay_ms
         pop bc
         ld a,$08
         call fdc_out
@@ -62,6 +69,14 @@ fdc_seek_end:
         and $F8                     ; the unit and head bits off
         ret
 
+.delay_ms:
+        ld c,$DC                    ; approximately 1 ms at the +3 CPU clock
+.tick:  dec c
+        jr nz,.tick
+        dec a
+        jr nz,.delay_ms
+        ret
+
 ; SPECIFY, the motor, RECALIBRATE, SEEK and one READ DATA (see fdc.asm)
 
 ; SPECIFY: step rate 12 ms, head unload 480 ms, head load 4 ms, no DMA
@@ -69,7 +84,7 @@ fdc_seek_end:
 disk_init:
         ld a,$03
         call fdc_out
-        ld a,$AF
+        ld a,((16 - DISK_STEP_MS / 2) << 4) | $0F
         call fdc_out
         ld a,$03
         call fdc_out
@@ -106,6 +121,7 @@ disk_recal:
         call fdc_out
         xor a
         call fdc_out
+        ld a,DISK_RECAL_STEPS
         call fdc_seek_end
         cp $20
         ld a,0
@@ -126,7 +142,15 @@ disk_seek:
         call fdc_out
         ld a,d
         call fdc_out
-        call fdc_seek_end
+        ld a,(dk_cyl)
+        cp $FF
+        jr nz,.known
+        ld a,DISK_RECAL_STEPS       ; the previous cylinder is unknown
+        jr .wait
+.known: sub d
+        jr nc,.wait
+        neg
+.wait:  call fdc_seek_end
         cp $20
         jr nz,.fail
         ld a,(dk_pcn)
